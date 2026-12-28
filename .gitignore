@@ -1,0 +1,7 @@
+.godot/
+build/
+native/build/
+native/godot-cpp/
+*.o
+*.obj
+.sconsign*

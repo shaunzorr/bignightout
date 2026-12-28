@@ -1,0 +1,54 @@
+config_version=5
+
+[application]
+config/name="Big Night Out"
+config/version="0.1.0"
+config/icon="res://icon.png"
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.6", "Forward Plus")
+boot_splash/show_image=false
+boot_splash/bg_color=Color(0.03, 0.03, 0.06, 1)
+
+[autoload]
+Net="*res://scripts/net/net.gd"
+SteamSvc="*res://scripts/net/steam_service.gd"
+Voice="*res://scripts/net/voice.gd"
+Sfx="*res://scripts/audio/sfx.gd"
+
+[audio]
+driver/enable_input=true
+
+[display]
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[layer_names]
+3d_physics/layer_1="world"
+3d_physics/layer_2="players"
+3d_physics/layer_3="npcs"
+3d_physics/layer_4="vehicles"
+
+[physics]
+3d/physics_engine="Jolt Physics"
+common/physics_ticks_per_second=60
+common/physics_interpolation=false
+
+[rendering]
+renderer/rendering_method="forward_plus"
+rendering_device/driver.windows="vulkan"
+textures/vram_compression/import_s3tc_bptc=true
+anti_aliasing/quality/screen_space_aa=1
+lights_and_shadows/directional_shadow/size=2048
+lights_and_shadows/positional_shadow/atlas_size=2048
+
+[shader_globals]
+night={
+"type": "float",
+"value": 1.0
+}
+wet={
+"type": "float",
+"value": 0.35
+}
