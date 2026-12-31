@@ -42,9 +42,9 @@ func _ready() -> void:
 		"prom2": street("Marine Parade", 0.6, -6.6, 2.2, true, 5), "castle": street("Castle Street", 0.4, 1.0), "tanner": street("Tanner Street", 0.4, 5.5), "larch": street("Larch Drive", 0.4, 5.5), "acacia": street("Acacia Avenue", 0.5, -2.0),
 		"beacon": street("Beacon Road", 0.5, 0.0, 2.0), "quay": street("Quayside", 0.4, 6.0, 1.8, false, 2), "wharf": street("Wharf Street", 0.4, 5.0), "docks": street("Dock Road", 0.5, 3.0, 2.0, false, 3),
 		"circus": [Vector3(-128, 11.6, 14), Vector3(-160, 9, -50)], "home": [h.door + h.dir * 9 + Vector3(2, 1.7, 0), h.pos + Vector3(0, 2.6, 0)], "view": [Vector3(690, 52, -330), Vector3(-100, 5, 0)],
-		"bridge1": [Vector3(20, 9, -385), Vector3(110, 10, -440)], "bridge2": [Vector3(75, 9, -10), Vector3(125, 10, -62)], "bridge3": [Vector3(130, 9, 360), Vector3(180, 12, 305)], "station": [Vector3(-262, 17.2, 108), Vector3(-200, 16, 98)],
+		"bridge1": [Vector3(62, 10, -380), Vector3(110, 14, -436)], "bridge2": [Vector3(75, 9, -10), Vector3(125, 10, -62)], "bridge3": [Vector3(130, 9, 360), Vector3(180, 12, 305)], "station": [Vector3(-262, 17.2, 108), Vector3(-200, 16, 98)],
 		"pier": [Vector3(-160, 9, 640), Vector3(-225, 12, 840)], "castle2": [Vector3(-440, 26, -330), Vector3(-502, 24, -284)], "dockship": [Vector3(-850, 9, -420), Vector3(-920, 12, -490)], "light": [Vector3(400, 8, 650), Vector3(452, 18, 688)],
-		"church": v.call(5, Vector3(10, 3, 30), Vector3(0, 9, 0)), "hosp": v.call(4, Vector3(20, 3, 40), Vector3(0, 6, 0)), "police": v.call(3, Vector3(14, 3, 32), Vector3(0, 5, 0)), "pubin": v.call(1, Vector3(8, 1.8, 7), Vector3(-3, 1.2, -6)), "partyin": v.call(2, Vector3(7, 1.8, 7), Vector3(-4, 1, -5)),
+		"church": v.call(5, Vector3(10, 3, 30), Vector3(0, 9, 0)), "hosp": v.call(4, Vector3(16, 2.5, 27), Vector3(0, 6, 0)), "police": v.call(3, Vector3(12, 2.5, 25), Vector3(0, 5, 0)), "pubin": v.call(1, Vector3(8, 1.8, 7), Vector3(-3, 1.2, -6)), "partyin": v.call(2, Vector3(7, 1.8, 7), Vector3(-4, 1, -5)),
 		"club": v.call(0, Vector3(9, 2, 30), Vector3(0, 4, 12)), "pub": v.call(1, Vector3(8, 2, 22), Vector3(0, 3, 8)), "party": v.call(2, Vector3(7, 2, 22), Vector3(0, 2, 6)), "clubin": v.call(0, Vector3(5, 2.4, 12), Vector3(-1, 1.5, -10)), "park": [Vector3(-285, 10, 250), Vector3(-240, 9, 200)],
 	}
 	for k: String in shots:
