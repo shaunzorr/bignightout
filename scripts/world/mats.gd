@@ -26,14 +26,14 @@ const FACADES: Array[Dictionary] = [
 ]
 ## World-XZ mapped: [metres per tile, second layer, bump, puddles]
 const GROUND := {
-	"asphalt": [3.0, 0.8, 1.0, 1.0], "paving": [3.0, 0.0, 1.0, 0.7], "setts": [2.4, 0.0, 1.0, 0.6], "concrete": [3.0, 0.8, 1.0, 0.8],
+	"asphalt": [3.0, 0.8, 1.0, 1.0], "paving": [3.0, 0.0, 1.0, 0.7], "setts": [1.5, 0.0, 1.0, 0.6], "concrete": [3.0, 0.8, 1.0, 0.8],
 	"dirt": [2.5, 0.8, 1.0, 0.7], "sand": [2.5, 0.7, 1.0, 0.0], "gravel": [2.0, 0.6, 1.0, 0.4], "grass": [2.5, 0.7, 0.9, 0.0],
 }
 ## UV in metres: [metres per tile, bump, metal, weather]
 const WALLS := {
-	"brick_red": [2.7, 1.0, 0.0, 1.0], "brick_yellow": [2.7, 1.0, 0.0, 1.0], "brick_dark": [2.7, 1.0, 0.0, 1.0], "stone": [2.4, 1.0, 0.0, 0.8],
-	"render": [3.0, 1.0, 0.0, 1.0], "corrugated": [2.0, 1.0, 0.7, 0.8], "wood": [2.0, 1.0, 0.0, 0.7], "roof_tile": [3.0, 1.0, 0.0, 1.0],
-	"roof_slate": [3.0, 1.0, 0.0, 1.0], "roof_flat": [4.0, 1.0, 0.0, 0.8], "concrete_wall": [3.0, 1.0, 0.0, 1.0], "bark": [1.0, 1.0, 0.0, 0.4],
+	"brick_red": [2.7, 1.0, 0.0, 1.0], "brick_yellow": [2.7, 1.0, 0.0, 1.0], "brick_dark": [3.0, 1.0, 0.0, 1.0], "stone": [3.0, 1.0, 0.0, 0.8],
+	"render": [3.0, 1.0, 0.0, 1.0], "corrugated": [2.0, 1.0, 0.7, 0.8], "wood": [2.0, 1.0, 0.0, 0.7], "roof_tile": [4.0, 1.0, 0.0, 1.0],
+	"roof_slate": [1.5, 1.0, 0.0, 1.0], "roof_flat": [4.0, 1.0, 0.0, 0.8], "concrete_wall": [3.0, 1.0, 0.0, 1.0], "bark": [0.9, 1.0, 0.0, 0.4],
 	"hedge": [1.5, 1.0, 0.0, 0.6],
 }
 

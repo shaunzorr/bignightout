@@ -176,7 +176,8 @@ def save_mat(name, alb, h, rough, size, strength=1.0, ao=0.6, q=75, alpha=None, 
 	src = [os.path.join(SRC, "%s_%s.jpg" % (name, s)) for s in ("diff", "nor_gl", "arm")]
 	if all(os.path.exists(p) for p in src):
 		im = [np.asarray(Image.open(p).convert("RGB").resize((n, n), Image.LANCZOS), F) / 255 for p in src]
-		alb = im[0] * (0.5 + 0.5 * im[2][..., :1])
+		photo = im[0] * (0.5 + 0.5 * im[2][..., :1])
+		alb = photo * np.clip(alb.mean() / max(photo.mean(), 1e-3), 0.55, 1.5)      # same brightness as the generated set
 		nx, ny, rough = im[1][..., 0] * 2 - 1, im[1][..., 1] * 2 - 1, im[2][..., 1]
 		h = blur(im[0].mean(-1), 2)
 	else:
