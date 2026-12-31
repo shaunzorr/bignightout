@@ -1,0 +1,31 @@
+name: Build exe
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get Godot
+        run: |
+          B=https://github.com/godotengine/godot/releases/download/4.6.3-stable
+          T="$HOME/.local/share/godot/export_templates/4.6.3.stable"
+          mkdir -p "$T" "$RUNNER_TEMP/godot"
+          cd "$RUNNER_TEMP/godot"
+          curl -fsSL -o g.zip "$B/Godot_v4.6.3-stable_linux.x86_64.zip"
+          curl -fsSL -o t.zip "$B/Godot_v4.6.3-stable_export_templates.tpz"
+          unzip -q g.zip
+          unzip -qj t.zip templates/windows_release_x86_64.exe templates/windows_debug_x86_64.exe templates/version.txt -d "$T"
+          sudo install Godot_v4.6.3-stable_linux.x86_64 /usr/local/bin/godot
+      - name: Build
+        run: |
+          tools/build.sh
+          test "$(stat -c %s build/BigNightOut.exe)" -gt 105000000
+      - uses: actions/upload-artifact@v7
+        with:
+          path: build/BigNightOut.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
