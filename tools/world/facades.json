@@ -1,0 +1,18 @@
+[
+ {"name":"georgian","bay":2.8,"floor":3.3,"roof":"slate","tags":["oldtown","midtown","downtown"]},
+ {"name":"victorian_red","bay":2.7,"floor":3.1,"roof":"slate","tags":["midtown","oldtown","eastbank"]},
+ {"name":"victorian_yellow","bay":2.7,"floor":3.1,"roof":"slate","tags":["midtown","oldtown"]},
+ {"name":"council","bay":3.2,"floor":2.9,"roof":"flat","tags":["estate"]},
+ {"name":"deco_hotel","bay":3.4,"floor":3.3,"roof":"flat","tags":["seafront"]},
+ {"name":"stucco_terrace","bay":2.8,"floor":3.3,"roof":"slate","tags":["seafront","midtown"]},
+ {"name":"glass_curtain","bay":3.0,"floor":3.6,"roof":"flat","tags":["downtown"]},
+ {"name":"brutalist","bay":3.4,"floor":3.4,"roof":"flat","tags":["downtown","estate"]},
+ {"name":"mirror_office","bay":3.0,"floor":3.6,"roof":"flat","tags":["downtown"]},
+ {"name":"warehouse_loft","bay":3.6,"floor":3.8,"roof":"flat","tags":["eastbank","docks"]},
+ {"name":"stone_bank","bay":3.2,"floor":3.8,"roof":"flat","tags":["downtown","oldtown"]},
+ {"name":"tiled_office","bay":3.0,"floor":3.4,"roof":"flat","tags":["downtown","eastbank"]},
+ {"name":"suburb_brick","bay":3.3,"floor":2.8,"roof":"tile","tags":["suburb"]},
+ {"name":"suburb_render","bay":3.3,"floor":2.8,"roof":"tile","tags":["suburb"]},
+ {"name":"blank_brick","bay":3.0,"floor":3.0,"roof":"flat","tags":["party walls: no windows"]},
+ {"name":"tudor","bay":2.8,"floor":2.8,"roof":"tile","tags":["oldtown"]}
+]

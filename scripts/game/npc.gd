@@ -5,6 +5,7 @@ extends CharacterBody3D
 const KINDS: Array[String] = ["civilian", "junkie", "mugger", "police", "bouncer", "dancer", "driver"]
 const LINES := {
 	"civilian": ["Wheeey!", "Is that my kebab?", "Taxi! TAXI!", "I love you, mate.", "Where's Karen gone?", "One more pub!", "I'm never drinking again.", "Have you seen my shoe?"],
+	"tourist": ["Excuse me, where is the pier?", "Is the beach open at night?", "Which way to Club Regret?", "Smile! One more photo.", "They said it would be sunny."],
 	"junkie": ["Spare some change, pal?", "Got 50p for the bus?", "Oi, come 'ere a sec.", "I just need two quid.", "Gizza quid!"],
 	"junkie_mad": ["Give it 'ere!", "You think you're better than me?", "RAAAH!"],
 	"mugger": ["Phone. Wallet. NOW.", "Don't be a hero.", "Nice pockets."],
@@ -36,6 +37,15 @@ var to_yaw := 0.0
 var _say: Label3D
 var _say_t := 0.0
 var _stuck := 0.0
+var face := PI                 # bouncers look this way
+var tourist := false
+# Walk on the pavement: metres `at` along edge `edge` in the travel direction. side +1 = left of it.
+var edge := -1
+var fwd := true
+var side := 1.0
+var at := 0.0
+var way: Array[Vector3] = []
+var _dry := true
 
 
 func setup(g: Node, i: int, k: String, l: int, p: Vector3) -> void:
@@ -59,8 +69,6 @@ func setup(g: Node, i: int, k: String, l: int, p: Vector3) -> void:
 	if k == "dancer":
 		model.pose = "dance"
 	yaw = randf() * TAU
-	if k == "bouncer":
-		yaw = PI
 
 
 func say(text: String) -> void:
@@ -98,6 +106,15 @@ func _process(delta: float) -> void:
 		yaw = lerp_angle(yaw, to_yaw, minf(1.0, delta * 9.0))
 	rotation.y = yaw
 	model.speed = speed
+
+
+## The spawner puts the walker on a pavement: t metres from a on side s (left of a -> b = +1).
+func start_walk(id_edge: int, forward: bool, s: float, t: float) -> void:
+	edge = id_edge
+	fwd = forward
+	side = s if forward else -s
+	at = t if forward else CityLayout.edges[edge].length - t
+	goal = global_position
 
 
 func pose_index() -> int:
@@ -153,6 +170,16 @@ func think(delta: float) -> void:
 	## Called on the host at 10 Hz.
 	cool -= delta
 	timer -= delta
+	# Nobody walks into the water.
+	var speed_was := speed
+	_dry = true
+	if global_position.y < 2.0:
+		var step := global_position + (goal - global_position).limit_length(1.5)
+		_dry = CityLayout.height(step.x, step.z) > 0.25 or CityLayout.height(step.x, step.z) > CityLayout.height(global_position.x, global_position.z)
+	elif speed_was > 0.05 and Roads.near_river(global_position):
+		var step := global_position + (goal - global_position).limit_length(1.5)
+		var ray := PhysicsRayQueryParameters3D.create(step + Vector3(0, 1.5, 0), step - Vector3(0, 2.5, 0), 1)
+		_dry = not get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 	var t: Player = game.players.get(target)
 	var tp := t.world_pos() if t else Vector3.ZERO
 	var gap := global_position.distance_to(tp) if t else 9999.0
@@ -168,11 +195,11 @@ func think(delta: float) -> void:
 		"guard":
 			return
 		"walk":
-			_wander(1.35 if kind != "police" else 1.6)
+			_follow(1.35 if kind != "police" else 1.6, Vector3.INF)
 			if kind == "police":
 				_police_look()
 			elif randf() < 0.0025:
-				bark("civilian")
+				bark("tourist" if tourist else "civilian")
 		"idle":
 			if kind == "junkie":
 				_find_target(13.0)
@@ -230,20 +257,7 @@ func think(delta: float) -> void:
 					game.ev("npunch", [id])
 					game.damage(target, {"junkie": 9.0, "bouncer": 20.0, "mugger": 13.0}.get(kind, 7.0), 0, (tp - global_position).normalized() * 3.0, "beaten up by a %s" % kind)
 		"flee":
-			var away := (global_position - tp) if t else Vector3.FORWARD
-			away.y = 0
-			if goal.distance_to(global_position) < 2.0 or _stuck > 0.5:
-				var n := CityLayout.neighbours(CityLayout.nearest_node(global_position))
-				var best := global_position + away.normalized() * 20.0
-				var score := -99999.0
-				for m in n:
-					var q := CityLayout.node_pos(m) + Vector3(6.8, 0, 6.8)
-					var sc := q.distance_to(tp) - q.distance_to(global_position) * 0.5 + randf() * 15.0
-					if sc > score:
-						score = sc; best = q
-				goal = best
-				_stuck = 0.0
-			speed = 5.4 if kind == "mugger" else 4.6
+			_follow(5.4 if kind == "mugger" else 4.6, tp if t else Vector3.INF)
 			if timer <= 0.0 or gap > 90.0:
 				if kind == "mugger" and not loot.is_empty():
 					game.remove_npc(id)
@@ -271,8 +285,9 @@ func _calm() -> void:
 	state = {"junkie": "idle", "mugger": "lurk", "bouncer": "guard"}.get(kind, "walk")
 	if kind == "bouncer":
 		position = home
-		yaw = PI
+		yaw = face
 	goal = global_position
+	edge = -1
 	cool = 4.0
 	timer = 0.0
 
@@ -299,29 +314,92 @@ func _police_look() -> void:
 			return
 
 
-func _wander(v: float) -> void:
+## Walk along the pavements. threat = run away from there (or INF).
+func _follow(v: float, threat: Vector3) -> void:
 	speed = v
-	if global_position.distance_to(Vector3(goal.x, global_position.y, goal.z)) < 1.5 or _stuck > 1.2:
+	if edge < 0:
+		_join(threat)
+	if _stuck > 1.2:
 		_stuck = 0.0
-		# Pavement corners round the blocks. Cross at junctions only.
-		var n := CityLayout.nearest_node(global_position)
-		var opts := CityLayout.neighbours(n)
-		var c := CityLayout.node_pos(n)
-		var sx := signf(global_position.x - c.x)
-		var sz := signf(global_position.z - c.z)
-		if absf(global_position.x - c.x) > 9.0 or absf(global_position.z - c.z) > 9.0:
-			goal = c + Vector3(sx * 7.0, 0, sz * 7.0) + Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
-		elif not opts.is_empty():
-			var m := CityLayout.node_pos(opts[randi() % opts.size()])
-			var d := (m - c).normalized()
-			if absf(d.x) > 0.5:
-				goal = Vector3(m.x - d.x * 7.0, 0, c.z + sz * 7.0)
-			else:
-				goal = Vector3(c.x + sx * 7.0, 0, m.z - d.z * 7.0)
+		way.clear()
+		_turn_back()
+	elif global_position.distance_to(Vector3(goal.x, global_position.y, goal.z)) > 1.3:
+		return
+	if not way.is_empty():
+		goal = way.pop_front()
+		return
+	var e := CityLayout.edges[edge]
+	var end := e.length - (e.trim_b if fwd else e.trim_a)
+	if at >= end - 0.2:
+		_corner(threat)
+		return
+	at = minf(at + 9.0, end)
+	goal = Roads.pave_point(e, fwd, at, side)
+
+
+## Find the closest pavement.
+func _join(threat: Vector3) -> void:
+	way.clear()
+	var n := CityLayout.nearest_edge(global_position)
+	if n.is_empty():
+		edge = CityLayout.adj[CityLayout.nearest_node(global_position)][0]
+		at = 0.0
+	else:
+		edge = n[0]
+		fwd = randf() < 0.5
+		if threat.is_finite():
+			var e := CityLayout.edges[edge]
+			fwd = e.at(n[1] + 10.0).distance_squared_to(threat) > e.at(n[1] - 10.0).distance_squared_to(threat)
+		at = Roads.s_of(CityLayout.edges[edge], fwd, n[1])
+		side = (1.0 if n[2] >= 0.0 else -1.0) * (1.0 if fwd else -1.0)
+	goal = Roads.pave_point(CityLayout.edges[edge], fwd, at, side)
+
+
+func _turn_back() -> void:
+	fwd = not fwd
+	side = -side
+	at = maxf(0.0, CityLayout.edges[edge].length - at)
+	goal = global_position
+
+
+## At a junction: round the corner on the same pavement, or cross roads first.
+func _corner(threat: Vector3) -> void:
+	var e := CityLayout.edges[edge]
+	var node := e.b if fwd else e.a
+	var next := Roads.corners(edge, fwd, side)
+	if next.is_empty():
+		_turn_back()
+		at += 3.0
+		return
+	var pick := 0
+	if threat.is_finite():
+		var best := -1.0
+		for k in next.size():
+			var f := CityLayout.edges[next[k]]
+			var d := Roads.along(f, f.a == node, 25.0, 0.0).distance_squared_to(threat)
+			if d > best:
+				best = d; pick = k
+	elif randf() < 0.3:
+		pick = randi() % next.size()
+	# The way goes over the mouths of the roads in between.
+	for k in pick:
+		var f := CityLayout.edges[next[k]]
+		var out := f.a == node
+		way.append(Roads.pave_point(f, out, Roads.trim_at(f, node), side))
+		way.append(Roads.pave_point(f, out, Roads.trim_at(f, node), -side))
+	edge = next[pick]
+	e = CityLayout.edges[edge]
+	fwd = e.a == node
+	at = Roads.trim_at(e, node)
+	way.append(Roads.pave_point(e, fwd, at, side))
+	goal = way.pop_front()
 
 
 func move(delta: float) -> void:
 	## Host, every physics frame.
+	if global_position.y < CityLayout.WATER_Y - 0.7 or Roads.lost(global_position):
+		game.remove_npc(id)
+		return
 	if state == "down" or state == "dance" or state == "guard":
 		velocity = velocity.move_toward(Vector3(0, -5, 0), delta * 20.0)
 		if velocity.length_squared() > 26.0 or not is_on_floor():
@@ -330,7 +408,7 @@ func move(delta: float) -> void:
 	var d := goal - global_position
 	d.y = 0
 	var want := Vector3.ZERO
-	if speed > 0.05 and d.length() > 0.3:
+	if speed > 0.05 and d.length() > 0.3 and _dry:
 		want = d.normalized() * speed
 		if _stuck > 0.25:
 			want = want.rotated(Vector3.UP, 1.1 if id % 2 else -1.1)
@@ -346,5 +424,3 @@ func move(delta: float) -> void:
 	if want != Vector3.ZERO:
 		var moved := Vector2(global_position.x - p0.x, global_position.z - p0.z).length()
 		_stuck = _stuck + delta if moved < speed * delta * 0.3 else maxf(0.0, _stuck - delta * 0.6)
-	if global_position.y < -3.0:
-		game.remove_npc(id)

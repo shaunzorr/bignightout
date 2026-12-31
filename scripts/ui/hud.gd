@@ -27,6 +27,7 @@ var _intro: PanelContainer
 var _slot_sig := ""
 var _talk: Dictionary = {}
 var _tick := 0.0
+var _where_t := 0
 var _state_label: Label
 
 
@@ -224,9 +225,12 @@ func _process(delta: float) -> void:
 	_clock.modulate = Color(1, 0.4, 0.3) if game.time_left < 120.0 else Color.WHITE
 	var pl: Player = game.players[game.me]
 	var p := pl.global_position
-	_where.text = "%s, %s" % [CityLayout.street_name(p), CityLayout.district_name(p)]
+	_where_t -= 1
+	if _where_t <= 0:
+		_where_t = 6
+		_where.text = "%s, %s" % [CityLayout.street_name(p), CityLayout.district_name(p)]
 	var h: Dictionary = game.layout.homes[s.home]
-	_goal.text = "HOME  %s   %d m" % [h.address, int(p.distance_to(h.pos))]
+	_goal.text = "HOME  %s   %d m" % [h.address, int(p.distance_to(h.door))]
 	_cash.text = "£%.2f" % s.cash
 	_stars.text = "★".repeat(s.wanted) if s.wanted > 0 else ""
 	_speed.text = ""

@@ -6,13 +6,15 @@ var env: Environment
 var sky_mat: ShaderMaterial
 var moon: DirectionalLight3D
 var lamps: Array[Vector3] = []
+var colors: Array[Color] = []
 var _pool: Array[SpotLight3D] = []
 var _rain: GPUParticles3D
 var _scan := 0.0
 
 
-func setup(l: CityLayout, lamp_list: Array[Vector3]) -> void:
+func setup(l: CityLayout, lamp_list: Array[Vector3], color_list: Array[Color] = []) -> void:
 	lamps = lamp_list
+	colors = color_list
 	sky_mat = ShaderMaterial.new()
 	sky_mat.shader = load("res://shaders/night_sky.gdshader")
 	var sky := Sky.new()
@@ -107,16 +109,18 @@ func _process(delta: float) -> void:
 	_scan = 0.3
 	var c := cam.global_position - cam.global_basis.z * 9.0
 	var near := []
-	for p in lamps:
+	for i in lamps.size():
+		var p := lamps[i]
 		var d := (p.x - c.x) * (p.x - c.x) + (p.z - c.z) * (p.z - c.z)
 		if d < 5000.0:
-			near.append([d, p])
+			near.append([d, i])
 	near.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 	for k in _pool.size():
 		_pool[k].visible = k < near.size()
 		if k < near.size():
-			var p: Vector3 = near[k][1]
-			_pool[k].position = Vector3(p.x, 6.0, p.z)
+			_pool[k].position = lamps[near[k][1]] - Vector3(0, 0.1, 0)
+			if not colors.is_empty():
+				_pool[k].light_color = colors[near[k][1]]
 			_pool[k].light_energy = 5.0 * clampf((5000.0 - float(near[k][0])) / 2000.0, 0.0, 1.0)
 
 

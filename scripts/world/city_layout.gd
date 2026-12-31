@@ -1,283 +1,345 @@
 class_name CityLayout
 extends RefCounted
-## Pure data for the map. Same seed = same map on every peer. No nodes here.
+## The map. Static data comes from world/ (baked by tools/world/bake.py). It is the same in every match.
+## An instance holds the choices of one match: venue, homes, parked cars, loot, modifiers. Same seed = same choices.
 
-const XS: Array[float] = [-560, -450, -340, -240, -140, -40, 60, 160, 260, 400, 530, 660, 790, 920, 1050, 1180]
-const ZS: Array[float] = [-640, -520, -400, -290, -180, -70, 40, 150, 270, 400, 530, 660]
-const ROAD_HALF := 5.0
-const EDGE := 9.0              # road centre to building line
-const LANE := 2.4
-const KERB := 0.08
-const RIVER_COL := 8
-const RIVER_X0 := 290.0
-const RIVER_X1 := 370.0
-const WATER_Y := -2.6
-const BRIDGE_ROWS: Array[int] = [2, 6, 9]
-const RAIL_ROW := 6
-const DECK_Y := 7.5
-const PLATFORM_Y := 8.5
-const TRACK := 1.95
-const PLATFORM_HALF := 32.0
-const STATIONS := [["West End", -520.0], ["Central", -102.0], ["Riverside", 198.0], ["Eastbank", 455.0], ["Suburbia Park", 970.0]]
-# Clockwise bus loop, node (column, row).
-const BUS_ROUTE: Array[Vector2i] = [Vector2i(2, 9), Vector2i(13, 9), Vector2i(13, 2), Vector2i(5, 2), Vector2i(5, 5), Vector2i(2, 5)]
+const WATER_Y := 0.0
+const KERB := 0.1
 
-const CLUB_CELL := Vector2i(4, 4)
-const BAR_CELL := Vector2i(6, 3)
-const PARTY_CELL := Vector2i(1, 9)
-const POLICE_CELL := Vector2i(3, 3)
-const HOSPITAL_CELL := Vector2i(6, 8)
+class RoadEdge:
+	var id := 0
+	var a := 0                      # node at s = 0
+	var b := 0
+	var cls := "street"             # main, street, lane
+	var name := ""
+	var bridge := false
+	var dead := false               # cul-de-sac: traffic does not enter
+	var half := 4.6                 # half width of the carriageway
+	var pave := 3.0                 # width of the pavement on each side, 0 = none
+	var lane := 2.3                 # centre of a traffic lane, from the road centre
+	var trim_a := 6.0               # the junction area ends here
+	var trim_b := 6.0
+	var pts := PackedVector3Array() # centre line on the road surface, a -> b
+	var cum := PackedFloat32Array()
+	var length := 0.0
 
-const STREETS_H := ["Dockers Row", "Foundry Lane", "Northbridge Road", "Tanner Street", "Market Street", "High Street", "Railway Street", "Mill Road", "Hope Street", "Southbridge Road", "Canal Street", "Ringway South"]
-const SUBURB_ROADS := ["Larch Drive", "Acacia Avenue", "Northbridge Road", "Primrose Way", "Bluebell Close", "Laburnum Grove", "Railway Street", "Privet Drive End", "Magnolia Crescent", "Southbridge Road", "Hawthorn Rise", "Ringway South"]
+	func _seg(s: float) -> int:
+		return clampi(cum.bsearch(s) - 1, 0, pts.size() - 2)
+
+	func at(s: float) -> Vector3:
+		s = clampf(s, 0.0, length)
+		var k := _seg(s)
+		return pts[k].lerp(pts[k + 1], (s - cum[k]) / maxf(cum[k + 1] - cum[k], 0.001))
+
+	func dir(s: float) -> Vector3:
+		## Horizontal unit direction a -> b, smoothed.
+		var d := at(s + 1.5) - at(s - 1.5)
+		d.y = 0.0
+		return d.normalized()
+
+	## off > 0 = left of the direction a -> b (metres from the centre).
+	func point(s: float, off: float) -> Vector3:
+		return at(s) + CityLayout.left_of(dir(s)) * off
+
+	func other(n: int) -> int:
+		return b if n == a else a
+
+	func drivable() -> bool:
+		return not dead
+
+
+static var loaded := false
+static var nodes := PackedVector3Array()
+static var edges: Array[RoadEdge] = []
+static var adj: Array[PackedInt32Array] = []
+static var lights: Dictionary = {}        # node -> {edges: Array, axis: Array, parity: int}
+static var rail_pts := PackedVector3Array()
+static var rail_cum := PackedFloat32Array()
+static var rail_y := 14.5                 # top of the deck
+static var platform_y := 15.5             # platform and train floor
+static var platform_half := 32.0
+static var stations: Array[Dictionary] = []   # {name, s, pos, dir, ends:[±1 for side -1, ±1 for side +1], stairs:[foot side -1, foot side +1]}
+static var bus_route: Array = []          # [edge id, forward 0/1]
+static var bus_stops: Array[Dictionary] = []  # {seg, s (along the segment in travel direction), pos (pavement edge), yaw (travel), name}
+static var bus_length := 0.0
+static var places: Array[Dictionary] = [] # 0..2 venues, police, hospital, church: {name, pos, yaw, w, d}. Local +Z = front.
+static var all_homes: Array[Dictionary] = []  # {pos (house centre, ground), yaw, number, street, address, door, dir}
+static var all_parking: Array[Transform3D] = []
+static var shops: Array[Dictionary] = []  # {type, pos, yaw, dir, street}. The customer stands at pos + dir.
+static var all_loot := PackedVector3Array()
+static var all_alleys := PackedVector3Array()
+static var raw: Dictionary = {}
+static var _x0 := 0.0
+static var _z0 := 0.0
+static var _res := 2.0
+static var _nx := 0
+static var _nz := 0
+static var _h := PackedByteArray()
+static var _dist := PackedByteArray()
+static var _dres := 8.0
+static var _dnx := 0
+static var _dnz := 0
+static var _dnames: Array = []
+static var _hash: Dictionary = {}         # Vector2i cell 40 m -> PackedInt32Array edge ids
+
+const DISTRICTS := {"sea": "The Beach", "downtown": "Downtown", "midtown": "Midtown", "docks": "The Docks", "seafront": "Seafront", "oldtown": "Old Town", "estate": "Gasworks Estate",
+	"hill": "Beacon Hill", "eastbank": "Eastbank", "suburb": "Suburbia", "river": "The River", "park": "The Park", "wood": "Beacon Woods"}
 
 var seed_value: int
-var venue: int                 # 0 club, 1 bar, 2 house party
-var homes: Array[Dictionary] = []       # {pos, dir, number, street, address}
+var venue: int
+var homes: Array[Dictionary] = []
 var parking: Array[Transform3D] = []
-var bus_stops: Array[Dictionary] = []   # {pos (kerb lane point), side, dir, name, seg, along}
-var shops: Array[Dictionary] = []       # {type, pos, dir}
 var loot: Array[Vector3] = []
-var alleys: Array[Vector3] = []
 var modifiers: Array[String] = []
 
 
+static func load_world() -> void:
+	if loaded:
+		return
+	loaded = true
+	raw = JSON.parse_string(FileAccess.get_file_as_string("res://world/world.json"))
+	_x0 = raw.x0; _z0 = raw.z0; _res = raw.res; _nx = int(raw.nx); _nz = int(raw.nz)
+	var b := FileAccess.get_file_as_bytes("res://world/height.bin")
+	_h = b.slice(0, _nx * _nz * 2)
+	_dist = b.slice(_nx * _nz * 2)
+	_dres = raw.district_res; _dnx = int(raw.district_nx); _dnz = int(raw.district_nz); _dnames = raw.district_names
+	for n: Array in raw.nodes:
+		nodes.append(Vector3(n[0], n[1], n[2]))
+		adj.append(PackedInt32Array())
+	for d: Dictionary in raw.edges:
+		var e := RoadEdge.new()
+		e.id = edges.size()
+		e.a = int(d.a); e.b = int(d.b); e.cls = d.cls; e.name = d.name; e.bridge = d.bridge; e.dead = d.dead
+		e.half = d.half; e.pave = d.pave; e.lane = e.half * 0.47
+		e.trim_a = d.trim[0]; e.trim_b = d.trim[1]
+		var p: Array = d.pts
+		for k in p.size() / 3:
+			var v := Vector3(p[k * 3], p[k * 3 + 1], p[k * 3 + 2])
+			if k > 0:
+				e.length += Vector2(v.x - e.pts[-1].x, v.z - e.pts[-1].z).length()
+			e.pts.append(v)
+			e.cum.append(e.length)
+		edges.append(e)
+		adj[e.a].append(e.id)
+		adj[e.b].append(e.id)
+		var seen := {}
+		for v in e.pts:
+			var key := Vector2i(floori(v.x / 40.0), floori(v.z / 40.0))
+			if not seen.has(key):
+				seen[key] = true
+				if not _hash.has(key):
+					_hash[key] = PackedInt32Array()
+				_hash[key].append(e.id)
+	for l: Dictionary in raw.lights:
+		var ax := {}
+		for k in l.edges.size():
+			ax[int(l.edges[k])] = int(l.axis[k])
+		lights[int(l.node)] = {"axis": ax, "parity": int(l.parity)}
+	var r: Dictionary = raw.rail
+	rail_y = r.y; platform_y = rail_y + 1.0; platform_half = r.platform_half
+	var c := 0.0
+	for k in r.pts.size() / 2:
+		var v := Vector3(r.pts[k * 2], rail_y, r.pts[k * 2 + 1])
+		if k > 0:
+			c += v.distance_to(rail_pts[-1])
+		rail_pts.append(v)
+		rail_cum.append(c)
+	for t: Dictionary in r.stations:
+		stations.append({"name": t.name, "s": float(t.s), "pos": Vector3(t.x, rail_y, t.z), "dir": Vector3(t.dx, 0, t.dz), "ends": [int(t.ends[0]), int(t.ends[1])],
+			"stairs": [Vector3(t.stairs[0][0], t.stairs[0][2], t.stairs[0][1]), Vector3(t.stairs[1][0], t.stairs[1][2], t.stairs[1][1])]})
+	for q: Array in raw.bus.route:
+		bus_route.append([int(q[0]), int(q[1])])
+	bus_length = raw.bus.length
+	for s: Dictionary in raw.bus.stops:
+		bus_stops.append({"seg": int(s.seg), "s": float(s.s), "pos": Vector3(s.x, s.y, s.z), "yaw": float(s.yaw), "name": s.name})
+	for q: Dictionary in raw.places:
+		places.append({"name": q.name, "pos": Vector3(q.x, q.y, q.z), "yaw": float(q.yaw), "w": float(q.w), "d": float(q.d), "street": q.street})
+	for h: Array in raw.homes:
+		var yaw := float(h[3])
+		var pos := Vector3(h[0], h[1], h[2])
+		var f := Vector3(sin(yaw), 0, cos(yaw))
+		all_homes.append({"pos": pos, "yaw": yaw, "number": int(h[4]), "street": h[5], "address": "%d %s" % [int(h[4]), h[5]],
+			"door": pos + Basis(Vector3.UP, yaw) * Vector3(-2.2, 0.1, 4.5), "dir": f})
+	for q: Array in raw.parking:
+		all_parking.append(Transform3D(Basis(Vector3.UP, q[3]), Vector3(q[0], q[1], q[2])))
+	for s: Dictionary in raw.shops:
+		var off := 1.2 if s.type == "kebab" else 0.0      # the counter of the food van
+		shops.append({"type": s.type, "pos": Vector3(s.x + sin(s.yaw) * off, s.y, s.z + cos(s.yaw) * off), "yaw": float(s.yaw), "dir": Vector3(sin(s.yaw), 0, cos(s.yaw)), "street": s.street})
+	for q: Array in raw.loot:
+		all_loot.append(Vector3(q[0], q[1], q[2]))
+	for q: Array in raw.alleys:
+		all_alleys.append(Vector3(q[0], q[1], q[2]))
+
+
 func _init(s: int) -> void:
+	load_world()
 	seed_value = s
 	var rng := RandomNumberGenerator.new()
 	rng.seed = s
 	venue = rng.randi_range(0, 2)
-	_make_homes(rng)
-	_make_parking(rng)
-	_make_bus_stops()
-	_make_shops()
-	_make_loot(rng)
+	var far: Array[Dictionary] = []
+	for h in all_homes:
+		if h.pos.x > 420.0 and h.pos.distance_to(places[venue].pos) > 650.0:
+			far.append(h)
+	for k in 8:
+		homes.append(far.pop_at(rng.randi_range(0, far.size() - 1)))
+	# Parked cars: 10 close to the venue (0..9 can belong to players), the others anywhere.
+	var near := venue_door()
+	var all := all_parking.duplicate()
+	all.sort_custom(func(p: Transform3D, q: Transform3D) -> bool: return p.origin.distance_squared_to(near) < q.origin.distance_squared_to(near))
+	var first := all.slice(0, 40)
+	for k in 10:
+		parking.append(first.pop_at(rng.randi_range(0, first.size() - 1)))
+	var rest := all.slice(40)
+	for k in 110:
+		parking.append(rest.pop_at(rng.randi_range(0, rest.size() - 1)))
+	for p in all_loot:
+		if rng.randf() < 0.3:
+			loot.append(p)
 	var mods := ["train_strike", "bus_strike", "checkpoint", "rain", "crackdown", "football"]
 	modifiers = [mods[rng.randi_range(0, mods.size() - 1)]]
 
 
-static func node_pos(n: Vector2i) -> Vector3:
-	return Vector3(XS[n.x], 0, ZS[n.y])
+# ---------------------------------------------------------------- queries
+
+## Left of a horizontal direction. Traffic drives on the left.
+static func left_of(d: Vector3) -> Vector3:
+	return Vector3(d.z, 0, -d.x)
 
 
-static func has_edge(a: Vector2i, b: Vector2i) -> bool:
-	if b.x < 0 or b.y < 0 or b.x >= XS.size() or b.y >= ZS.size():
-		return false
-	if a.x < 0 or a.y < 0 or a.x >= XS.size() or a.y >= ZS.size():
-		return false
-	if a.y == b.y and mini(a.x, b.x) == RIVER_COL:
-		return a.y in BRIDGE_ROWS
-	return true
+## Ground height (terrain, roads). Bridges are not included: use nearest_edge for them.
+static func height(x: float, z: float) -> float:
+	var fx := clampf((x - _x0) / _res, 0.0, _nx - 1.001)
+	var fz := clampf((z - _z0) / _res, 0.0, _nz - 1.001)
+	var i := int(fx)
+	var j := int(fz)
+	var o := (j * _nx + i) * 2
+	var p := o + _nx * 2
+	return lerpf(lerpf(_h.decode_half(o), _h.decode_half(o + 2), fx - i), lerpf(_h.decode_half(p), _h.decode_half(p + 2), fx - i), fz - j)
 
 
-static func neighbours(n: Vector2i) -> Array[Vector2i]:
-	var out: Array[Vector2i] = []
-	for d: Vector2i in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.UP, Vector2i.DOWN]:
-		if has_edge(n, n + d):
-			out.append(n + d)
-	return out
+## The closest road: [edge id, s along the edge, signed offset (left of a -> b = +), distance]. Empty if none in about 100 m.
+static func nearest_edge(p: Vector3) -> Array:
+	var c := Vector2i(floori(p.x / 40.0), floori(p.z / 40.0))
+	var best := []
+	var bd := 1e9
+	for ring in 4:
+		for i in range(-ring, ring + 1):
+			for j in range(-ring, ring + 1):
+				if maxi(absi(i), absi(j)) != ring or not _hash.has(c + Vector2i(i, j)):
+					continue
+				for id: int in _hash[c + Vector2i(i, j)]:
+					var e := edges[id]
+					for k in e.pts.size() - 1:
+						var a := Vector2(e.pts[k].x, e.pts[k].z)
+						var b := Vector2(e.pts[k + 1].x, e.pts[k + 1].z)
+						var q := Vector2(p.x, p.z)
+						var t := clampf((q - a).dot(b - a) / maxf((b - a).length_squared(), 0.0001), 0.0, 1.0)
+						var d := q.distance_squared_to(a.lerp(b, t))
+						if d < bd:
+							bd = d
+							var side := signf((b - a).y * (q - a).x - (b - a).x * (q - a).y)
+							best = [id, e.cum[k] + t * a.distance_to(b), side * sqrt(d), sqrt(d)]
+		if not best.is_empty() and ring >= 1:
+			break
+	return best
 
 
-static func nearest_node(p: Vector3) -> Vector2i:
-	var bi := 0
-	var bj := 0
-	for i in XS.size():
-		if absf(XS[i] - p.x) < absf(XS[bi] - p.x):
-			bi = i
-	for j in ZS.size():
-		if absf(ZS[j] - p.z) < absf(ZS[bj] - p.z):
-			bj = j
-	return Vector2i(bi, bj)
+static func nearest_node(p: Vector3) -> int:
+	var best := 0
+	var bd := 1e18
+	for k in nodes.size():
+		var d := Vector2(nodes[k].x - p.x, nodes[k].z - p.z).length_squared()
+		if d < bd:
+			bd = d; best = k
+	return best
 
 
-## Breadth-first route between two nodes, start excluded.
-static func route(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
-	var prev := {a: a}
-	var q: Array[Vector2i] = [a]
-	var k := 0
-	while k < q.size():
-		var n := q[k]
-		k += 1
+static func edge_between(a: int, b: int) -> RoadEdge:
+	for id in adj[a]:
+		if edges[id].other(a) == b:
+			return edges[id]
+	return null
+
+
+## Shortest route a -> b as node ids, a excluded. A star.
+static func route(a: int, b: int) -> Array[int]:
+	var g := {a: 0.0}
+	var prev := {}
+	var open := {a: nodes[a].distance_to(nodes[b])}
+	while not open.is_empty():
+		var n := -1
+		var f := 1e18
+		for k: int in open:
+			if open[k] < f:
+				f = open[k]; n = k
 		if n == b:
 			break
-		var ns := neighbours(n)
-		if (n.x + n.y) % 2 == 0:
-			ns.reverse()
-		for m in ns:
-			if not prev.has(m):
+		open.erase(n)
+		for id in adj[n]:
+			var e := edges[id]
+			var m := e.other(n)
+			var c: float = g[n] + e.length
+			if c < g.get(m, 1e18):
+				g[m] = c
 				prev[m] = n
-				q.append(m)
-	var out: Array[Vector2i] = []
-	if not prev.has(b):
-		return out
-	var c := b
-	while c != a:
-		out.push_front(c)
-		c = prev[c]
+				open[m] = c + nodes[m].distance_to(nodes[b])
+	var out: Array[int] = []
+	var k := b
+	while prev.has(k):
+		out.push_front(k)
+		k = prev[k]
 	return out
 
 
-## Drive on the left. The lane centre is to the left of the direction of travel.
-static func left_of(dir: Vector3) -> Vector3:
-	return Vector3(dir.z, 0, -dir.x)
+static func has_lights(n: int) -> bool:
+	return lights.has(n)
 
 
-static func cell_type(i: int, j: int) -> String:
-	var c := Vector2i(i, j)
-	if i == RIVER_COL:
-		return "river"
-	if c == CLUB_CELL: return "club"
-	if c == BAR_CELL: return "bar"
-	if c == PARTY_CELL: return "party"
-	if c == POLICE_CELL: return "police"
-	if c == HOSPITAL_CELL: return "hospital"
-	if c in [Vector2i(2, 6), Vector2i(11, 4), Vector2i(13, 7), Vector2i(7, 1), Vector2i(4, 9)]: return "park"
-	if c in [Vector2i(9, 6), Vector2i(12, 5), Vector2i(10, 8)]: return "parade"
-	if i >= 9: return "suburb"
-	if i <= 1 and j <= 3: return "industrial"
-	if i <= 2 and j >= 8: return "estate"
-	var x := (XS[i] + XS[i + 1]) * 0.5
-	var z := (ZS[j] + ZS[j + 1]) * 0.5
-	if absf(x + 40) < 215 and absf(z + 15) < 235: return "downtown"
-	return "midtown"
+## Signal group (0 or 1) for traffic that arrives at node n on this edge.
+static func light_axis(n: int, edge: int) -> int:
+	return lights[n].axis.get(edge, 0)
 
 
-static func cell_rect(i: int, j: int) -> Rect2:
-	return Rect2(XS[i] + EDGE, ZS[j] + EDGE, XS[i + 1] - XS[i] - EDGE * 2, ZS[j + 1] - ZS[j] - EDGE * 2)
+static func district(p: Vector3) -> String:
+	var i := clampi(int((p.x - _x0) / _dres), 0, _dnx - 1)
+	var j := clampi(int((p.z - _z0) / _dres), 0, _dnz - 1)
+	return _dnames[_dist[j * _dnx + i]]
 
 
 static func district_name(p: Vector3) -> String:
-	if p.x > RIVER_X0 and p.x < RIVER_X1: return "The River"
-	var i := clampi(XS.bsearch(p.x) - 1, 0, XS.size() - 2)
-	var j := clampi(ZS.bsearch(p.z) - 1, 0, ZS.size() - 2)
-	return {"downtown": "Downtown", "midtown": "Midtown", "suburb": "Suburbia", "industrial": "The Docks", "estate": "Gasworks Estate",
-		"park": "The Park", "parade": "Shopping Parade", "river": "Riverside", "club": "Downtown", "bar": "Midtown", "party": "Gasworks Estate",
-		"police": "Police Station", "hospital": "Hospital"}[cell_type(i, j)]
-
-
-## House lots of one suburb cell. Used by the builder and by the home list.
-static func house_lots(i: int, j: int) -> Array[Dictionary]:
-	var out: Array[Dictionary] = []
-	var r := cell_rect(i, j)
-	var n := int(r.size.x / 15.5)
-	var w := r.size.x / n
-	for side in 2:
-		for k in n:
-			var x := r.position.x + w * (k + 0.5)
-			var z := r.position.y + 11.0 if side == 0 else r.end.y - 11.0
-			var dir := Vector3(0, 0, -1) if side == 0 else Vector3(0, 0, 1)
-			var row := j if side == 0 else j + 1
-			out.append({"centre": Vector3(x, 0, z), "dir": dir, "w": w, "row": row,
-				"number": (i - 9) * 20 + k * 2 + 1 + side, "door": Vector3(x - 2.2 * dir.z, 0, z + dir.z * 4.4)})
-	return out
-
-
-func _make_homes(rng: RandomNumberGenerator) -> void:
-	var pool: Array[Dictionary] = []
-	for i in range(11, 15):
-		for j in ZS.size() - 1:
-			if cell_type(i, j) == "suburb":
-				for l in house_lots(i, j):
-					var street: String = SUBURB_ROADS[l.row]
-					pool.append({"pos": l.door, "dir": l.dir, "number": l.number, "street": street, "address": "%d %s" % [l.number, street]})
-	for k in 8:
-		homes.append(pool.pop_at(rng.randi_range(0, pool.size() - 1)))
-
-
-func _make_parking(rng: RandomNumberGenerator) -> void:
-	# First: spots close to the venue, for the players' own cars.
-	var near := venue_door()
-	var all: Array[Transform3D] = []
-	for j in ZS.size():
-		if j == RAIL_ROW:
-			continue
-		for i in XS.size() - 1:
-			if i == RIVER_COL:
-				continue
-			var n := int((XS[i + 1] - XS[i] - 50) / 7.0)
-			for k in n:
-				for s: float in [-1.0, 1.0]:
-					if rng.randf() < 0.075:
-						var on_bus: bool = j in [2, 5, 9]
-						if on_bus:
-							continue
-						var pos := Vector3(XS[i] + 25 + k * 7.0, 0.1, ZS[j] + s * 5.6)
-						all.append(Transform3D(Basis(Vector3.UP, -PI * 0.5 if s < 0 else PI * 0.5), pos))
-	all.sort_custom(func(a: Transform3D, b: Transform3D) -> bool: return a.origin.distance_squared_to(near) < b.origin.distance_squared_to(near))
-	for k in mini(10, all.size()):
-		parking.append(all[k])
-	var rest := all.slice(10)
-	while parking.size() < 62 and not rest.is_empty():
-		parking.append(rest.pop_at(rng.randi_range(0, rest.size() - 1)))
-
-
-func _make_bus_stops() -> void:
-	for s in BUS_ROUTE.size():
-		var a := node_pos(BUS_ROUTE[s])
-		var b := node_pos(BUS_ROUTE[(s + 1) % BUS_ROUTE.size()])
-		var dir := (b - a).normalized()
-		var length := a.distance_to(b)
-		var count := maxi(1, int(length / 330.0))
-		for k in count:
-			var along := length * (k + 0.5) / count
-			var p := a + dir * along
-			# Keep clear of junctions and of the river.
-			var nn := node_pos(nearest_node(p))
-			if absf((p - nn).dot(dir)) < 30.0:
-				along += 34.0
-				p = a + dir * along
-			if p.x > 262 and p.x < 398:
-				along += dir.x * -90.0
-				p = a + dir * along
-			bus_stops.append({"seg": s, "along": along, "dir": dir, "pos": p + left_of(dir) * LANE,
-				"side": p + left_of(dir) * 7.2, "name": street_name(p)})
+	return DISTRICTS[district(p)]
 
 
 static func street_name(p: Vector3) -> String:
-	var j := nearest_node(p).y
-	return SUBURB_ROADS[j] if p.x > 380 else STREETS_H[j]
+	var n := nearest_edge(p)
+	return edges[n[0]].name if not n.is_empty() else ""
 
 
-func _make_shops() -> void:
-	# On the pavement, beside a road. dir = direction the counter faces.
-	var list := [
-		["kebab", 5, 4, 30.0, 1.0], ["kebab", 2, 9, 40.0, -1.0], ["kebab", 9, 8, 60.0, 1.0],
-		["offy", 3, 5, 45.0, -1.0], ["offy", 6, 4, 60.0, 1.0], ["offy", 12, 5, 50.0, 1.0], ["offy", 1, 9, 72.0, 1.0],
-		["atm", 4, 5, 30.0, 1.0], ["atm", 7, 4, 45.0, 1.0], ["atm", 10, 9, 60.0, -1.0], ["atm", 2, 8, 70.0, 1.0],
-		["taxi", 5, 5, 60.0, -1.0], ["taxi", 7, 2, 40.0, 1.0], ["taxi", 3, 9, 50.0, -1.0],
-	]
-	for e: Array in list:
-		var p := Vector3(XS[e[1]] + float(e[3]), 0, ZS[e[2]] + float(e[4]) * 7.6)
-		shops.append({"type": e[0], "pos": p, "dir": Vector3(0, 0, -float(e[4]))})
-	for st: Array in STATIONS:
-		for s: float in [-1.0, 1.0]:
-			shops.append({"type": "ticket", "pos": Vector3(float(st[1]) + 10.0, 0, ZS[RAIL_ROW] + s * 8.3), "dir": Vector3(0, 0, -s)})
+# Railway. s = metres along the line.
+
+static func rail_length() -> float:
+	return rail_cum[-1]
 
 
-func _make_loot(rng: RandomNumberGenerator) -> void:
-	for i in XS.size() - 1:
-		for j in ZS.size() - 1:
-			var t := cell_type(i, j)
-			if t == "river":
-				continue
-			var r := cell_rect(i, j)
-			if t in ["downtown", "midtown", "industrial", "estate"]:
-				alleys.append(Vector3(r.get_center().x, 0, r.get_center().y))
-			for k in (1 if t == "suburb" else 2):
-				var side := rng.randi_range(0, 3)
-				var f := rng.randf()
-				var p := Vector3(lerpf(r.position.x, r.end.x, f), 0.1, r.position.y - 1.0)
-				if side == 1: p.z = r.end.y + 1.0
-				if side == 2: p = Vector3(r.position.x - 1.0, 0.1, lerpf(r.position.y, r.end.y, f))
-				if side == 3: p = Vector3(r.end.x + 1.0, 0.1, lerpf(r.position.y, r.end.y, f))
-				loot.append(p)
+static func rail_at(s: float) -> Vector3:
+	s = clampf(s, 0.0, rail_cum[-1])
+	var k := clampi(rail_cum.bsearch(s) - 1, 0, rail_pts.size() - 2)
+	return rail_pts[k].lerp(rail_pts[k + 1], (s - rail_cum[k]) / maxf(rail_cum[k + 1] - rail_cum[k], 0.001))
+
+
+static func rail_dir(s: float) -> Vector3:
+	return (rail_at(s + 2.0) - rail_at(s - 2.0)).normalized()
+
+
+# Places.
+
+static func place_xf(k: int) -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, places[k].yaw), places[k].pos)
 
 
 static func venue_centre(v: int) -> Vector3:
-	var c: Vector2i = [CLUB_CELL, BAR_CELL, PARTY_CELL][v]
-	var s := venue_size(v)
-	var r := cell_rect(c.x, c.y)
-	return Vector3(r.get_center().x, 0, r.end.y - s.z * 0.5)
+	return places[v].pos
 
 
 static func venue_size(v: int) -> Vector3:
@@ -285,24 +347,32 @@ static func venue_size(v: int) -> Vector3:
 
 
 func venue_door() -> Vector3:
-	return venue_centre(venue) + Vector3(0, 0, venue_size(venue).z * 0.5 + 2.0)
+	return place_xf(venue) * Vector3(0, 0, venue_size(venue).z * 0.5 + 2.0)
 
 
 func venue_name() -> String:
-	return ["Club Regret", "The Legless Arms", "Dave's House Party"][venue]
+	return places[venue].name
 
 
 func spawn_point(k: int) -> Vector3:
-	var c := venue_centre(venue)
-	var s := venue_size(venue)
-	return c + Vector3(-3.5 + (k % 4) * 2.3, 0.15, s.z * 0.18 + (k / 4) * 1.8)
+	return place_xf(venue) * Vector3(-3.5 + (k % 4) * 2.3, 0.15, venue_size(venue).z * 0.18 + (k / 4) * 1.8)
 
 
 static func police_spawn() -> Vector3:
-	var r := cell_rect(POLICE_CELL.x, POLICE_CELL.y)
-	return Vector3(r.get_center().x, 0.15, r.end.y + 2.0)
+	return place_xf(3) * Vector3(0, 0.15, places[3].d * 0.5 + 4.0)
 
 
 static func hospital_spawn() -> Vector3:
-	var r := cell_rect(HOSPITAL_CELL.x, HOSPITAL_CELL.y)
-	return Vector3(r.get_center().x, 0.15, r.end.y + 2.0)
+	return place_xf(4) * Vector3(0, 0.15, places[4].d * 0.5 + 4.0)
+
+
+## Closest dry ground on a river bank or beach for a player in the water at p.
+static func shore(p: Vector3) -> Vector3:
+	for r in range(2, 90, 3):
+		for k in 24:
+			var q := p + Vector3(cos(TAU * k / 24.0), 0, sin(TAU * k / 24.0)) * r
+			if district(q) != "river" and height(q.x, q.z) > 0.7 and height(q.x, q.z) < 14.0:
+				q += (q - p).normalized() * 3.0
+				if district(q) != "river" and height(q.x, q.z) > 0.7:
+					return Vector3(q.x, height(q.x, q.z) + 0.4, q.z)
+	return nodes[nearest_node(p)] + Vector3(0, 0.4, 0)

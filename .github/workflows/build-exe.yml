@@ -22,7 +22,7 @@ jobs:
       - name: Build
         run: |
           tools/build.sh
-          test "$(stat -c %s build/BigNightOut.exe)" -gt 105000000
+          test "$(stat -c %s build/BigNightOut.exe)" -gt 200000000
       - uses: actions/upload-artifact@v7
         with:
           path: build/BigNightOut.exe

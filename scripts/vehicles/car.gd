@@ -196,6 +196,14 @@ func _apply_mode() -> void:
 		_delay.clear()
 
 
+## Moves a simulated car to a new place and stops it.
+func put(xf: Transform3D) -> void:
+	global_transform = xf
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	_prev_v = Vector3.ZERO
+
+
 ## Forward speed in m/s (negative in reverse).
 func forward_speed() -> float:
 	return -global_basis.z.dot(velocity())
@@ -409,7 +417,8 @@ func _crash_step(delta: float) -> void:
 		for b in get_colliding_bodies():
 			if b is Node3D and (other == null or not b is StaticBody3D):
 				other = b
-		if other and _crash_cd <= 0.0:
+		# other = null: a static body of the city without a node.
+		if _crash_cd <= 0.0:
 			_crash_cd = 0.2
 			_damage(dv)
 			_sound("crash", clampf(-14.0 + dv * 1.4, -14.0, 4.0), randf_range(0.85, 1.15))

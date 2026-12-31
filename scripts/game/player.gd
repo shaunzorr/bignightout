@@ -150,10 +150,11 @@ func on_state() -> void:
 	if s.ride != _last_ride:
 		if s.ride >= 0:
 			var t := game.transit[s.ride]
-			local_pos = t.clamp_inside(t.global_transform.affine_inverse() * global_position)
+			local_pos = t.clamp_inside(t.local_from_world(global_position))
 			_to_pos = local_pos
+			_prev_yaw = t.yaw_at(local_pos)
 			if local:
-				cam_yaw = t.yaw
+				cam_yaw = _prev_yaw
 		sitting = -1
 		rotation = Vector3.ZERO
 		_last_ride = s.ride
@@ -331,11 +332,13 @@ func _on_foot(s: Dictionary, delta: float) -> void:
 	_fall_v = minf(_fall_v, velocity.y)
 	move_and_slide()
 	if s.state == "jail":
-		var c := CityLayout.police_spawn()
+		var c := game.police_at
 		if Vector2(global_position.x - c.x, global_position.z - c.z).length() > 4.5:
 			global_position = c
+	if Roads.lost(global_position):
+		teleport(Roads.back_on_pavement(global_position))
 	if is_on_floor():
-		if _fall_v < -12.5:
+		if _fall_v < -12.5 and not Roads.in_water(global_position):
 			game.req("fall", [(-_fall_v - 12.0) * 9.0])
 		_fall_v = 0.0
 	speed = Vector2(velocity.x, velocity.z).length()
@@ -356,14 +359,14 @@ func _on_foot(s: Dictionary, delta: float) -> void:
 				continue
 			var ev := e.velocity()
 			if ev.length() > 4.0:
-				_check_hit(e.node, ev, Vector2(1.15, 2.6), e.seats[0])
+				_check_hit(e.node.global_transform.affine_inverse() * global_position, ev, Vector2(1.15, 2.6), e.seats[0])
 		for t in game.transit:
 			if t.speed > 3.0:
-				_check_hit(t, t.velocity, Vector2(1.5, t.length * 0.5 + 0.3), 0)
+				_check_hit(t.local_from_world(global_position), t.velocity, Vector2(1.5, t.length * 0.5 + 0.3), 0)
 
 
-func _check_hit(n: Node3D, v: Vector3, half: Vector2, by: int) -> void:
-	var l := n.global_transform.affine_inverse() * global_position
+## l = the player in vehicle space.
+func _check_hit(l: Vector3, v: Vector3, half: Vector2, by: int) -> void:
 	if absf(l.x) > half.x or absf(l.z) > half.y or l.y > 1.6 or l.y < -1.5:
 		return
 	_hit_cool = 1.0
@@ -398,15 +401,18 @@ func _in_car(s: Dictionary, delta: float) -> void:
 		e.last = c.net_state()
 		if game.players.size() > 1:
 			game._cs.rpc(e.id, e.last)
-	if c.global_position.y < CityLayout.WATER_Y - 0.2:
+	if Roads.lost(c.global_position):
+		c.put(Roads.back_on_road(c.global_position))
+	if c.global_position.y < CityLayout.WATER_Y - 0.6:
 		_drown()
 
 
 func _in_transit(s: Dictionary, delta: float) -> void:
 	var t := game.transit[s.ride]
+	var ty := t.yaw_at(local_pos)
 	if local:
 		var ax := _axis()
-		var w := Vector3(ax.x, 0, ax.y).rotated(Vector3.UP, cam_yaw - t.yaw)
+		var w := Vector3(ax.x, 0, ax.y).rotated(Vector3.UP, cam_yaw - ty)
 		if ax.length() > 0.1:
 			sitting = -1
 		if sitting >= 0:
@@ -419,13 +425,13 @@ func _in_transit(s: Dictionary, delta: float) -> void:
 			yaw = lerp_angle(yaw, atan2(-w.x, -w.z), delta * 9.0)
 		if sitting >= 0:
 			yaw = _seat_yaw(t)
-		cam_yaw += wrapf(t.yaw - _prev_yaw, -PI, PI)
-		_prev_yaw = t.yaw
+		cam_yaw += wrapf(ty - _prev_yaw, -PI, PI)
+		_prev_yaw = ty
 	else:
 		local_pos = local_pos.lerp(_to_pos, minf(1.0, delta * 10.0))
 		yaw = lerp_angle(yaw, _to_yaw, delta * 10.0)
 		sitting = 0 if _pose_flags & 2 else -1
-	global_transform = t.global_transform * Transform3D(Basis.IDENTITY, local_pos - Vector3(0, CharacterModel.SIT_SEAT_Y if sitting >= 0 else 0.0, 0))
+	global_transform = Transform3D(t.basis_at(local_pos), t.world_from_local(local_pos - Vector3(0, CharacterModel.SIT_SEAT_Y if sitting >= 0 else 0.0, 0)))
 	model.rotation = Vector3(0, yaw, 0)
 	model.on_ground = true
 	_pose(s, sitting >= 0)
@@ -451,9 +457,7 @@ func _local_common(s: Dictionary, delta: float) -> void:
 	_river_cool -= delta
 	mouse_idle += delta
 	Voice.transmit = Input.is_action_pressed("voice")
-	if s.ride < 0:
-		_prev_yaw = game.transit[0].yaw if s.ride >= 0 else _prev_yaw
-	if global_position.y < CityLayout.WATER_Y + 0.6 and s.car < 0:
+	if Roads.in_water(global_position) and s.car < 0 and s.ride < 0:
 		_drown()
 	# Vomit.
 	_sick = maxf(0.0, _sick - delta)
@@ -518,7 +522,7 @@ func _process(delta: float) -> void:
 			cam_pitch = lerpf(cam_pitch, -0.16, delta * 1.5)
 	elif s.ride >= 0:
 		if ride_outside:
-			at = game.transit[s.ride].global_position + Vector3(0, 3.0, 0)
+			at = game.transit[s.ride].world_from_local(local_pos * Vector3(0, 0, 1)) + Vector3(0, 3.0, 0)
 			length = 15.0
 			side = 0.0
 		else:
@@ -539,6 +543,16 @@ func _process(delta: float) -> void:
 	arm.spring_length = length
 	arm.collision_mask = 1 if length > 0.0 else 0
 	cam.rotation.z = roll
+	_cam_above_ground()
+
+
+## The terrain has one side only: keep the camera over it.
+func _cam_above_ground() -> void:
+	var c := cam.global_position
+	var g := CityLayout.height(c.x, c.z)
+	if c.y < g + 0.25 and global_position.y > CityLayout.height(global_position.x, global_position.z) - 1.0:
+		c.y = g + 0.25
+		cam.global_position = c
 
 
 func _spectate(delta: float) -> void:
@@ -600,7 +614,7 @@ func _scan(s: Dictionary) -> void:
 	# Home doors.
 	for h in game.layout.homes.size():
 		var hd: Dictionary = game.layout.homes[h]
-		if p.distance_to(hd.pos) > 2.6:
+		if p.distance_to(hd.door) > 2.4:
 			continue
 		for o: int in game.st:
 			if game.st[o].home == h and game.same_team(pid, o):
@@ -618,8 +632,8 @@ func _scan(s: Dictionary) -> void:
 	if bid >= 0:
 		_add("E", "Take: %s" % Items.title(game.pickups[bid].item), "pick", [bid])
 	# Shops.
-	for k in game.layout.shops.size():
-		var sh: Dictionary = game.layout.shops[k]
+	for k in CityLayout.shops.size():
+		var sh: Dictionary = CityLayout.shops[k]
 		if p.distance_to(sh.pos) < 3.2:
 			match String(sh.type):
 				"kebab": _add("E", "Buy a kebab (£3.50)", "shop", [k])

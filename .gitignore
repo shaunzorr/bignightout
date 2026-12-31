@@ -5,3 +5,4 @@ native/godot-cpp/
 *.o
 *.obj
 .sconsign*
+__pycache__/

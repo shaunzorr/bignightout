@@ -9,7 +9,7 @@ signal message(text: String)
 
 const PORT := 27815
 const MAX_PLAYERS := 8
-const VERSION := "0.1.0"
+const VERSION := "0.2.0"
 
 var my_name := "Player"
 var roster: Dictionary = {}      # peer id -> name

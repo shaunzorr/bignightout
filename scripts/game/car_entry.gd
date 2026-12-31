@@ -12,14 +12,18 @@ var locked := true
 var flat := false
 var pushers := 0.0
 # Traffic.
-var a := Vector2i.ZERO
-var b := Vector2i.ZERO
-var c := Vector2i.ZERO
-var pts := PackedVector3Array()
+var edge := -1                 # on this edge, or on the turn from it to `next`
+var fwd := true
+var next := -1
+var nfwd := true
+var node_id := -1              # the junction at the end of the edge
+var lane: Roads.Path
+var turn: Roads.Path
+var on_turn := false
 var s := 0.0
-var stop_at := 0.0
-var total := 0.0
+var k := 0
 var v := 0.0
+var hold := 0.0                # until this time the car waits for a signal (or behind one that does)
 var clear := 99.0
 var block := 0.0
 var brake := false
@@ -27,10 +31,15 @@ var brake := false
 var to_pos := Vector3.ZERO
 var to_yaw := 0.0
 var yaw := 0.0
+var pitch := 0.0
+var to_pitch := 0.0
 var last: Array = []
 # Police.
 var target := 0
-var path: Array[Vector2i] = []
+var pilot := Roads.Pilot.new()
+var sees := false
+var fails := 0
+var moved := false             # it left its parking space: traffic must look out for it
 var stuck := 0.0
 var reverse := 0.0
 var cops_out := false

@@ -2,7 +2,7 @@ config_version=5
 
 [application]
 config/name="Big Night Out"
-config/version="0.1.0"
+config/version="0.2.0"
 config/icon="res://icon.png"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.6", "Forward Plus")
@@ -36,6 +36,8 @@ common/physics_ticks_per_second=60
 common/physics_interpolation=false
 
 [rendering]
+occlusion_culling/use_occlusion_culling=true
+occlusion_culling/occlusion_rays_per_thread=512
 renderer/rendering_method="forward_plus"
 rendering_device/driver.windows="vulkan"
 textures/vram_compression/import_s3tc_bptc=true

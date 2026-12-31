@@ -10,7 +10,7 @@ const PLACE := [100, 75, 58, 45, 35, 28, 22, 18]
 const TEAM_COLORS: Array[Color] = [Color(0.3, 0.8, 1), Color(1, 0.45, 0.7), Color(0.6, 1, 0.4), Color(1, 0.8, 0.3)]
 
 var layout: CityLayout
-var city: CityBuilder
+var city: Node3D
 var sky: NightSky
 var hud: Control
 var hosting := false
@@ -28,6 +28,8 @@ var transit: Array[TransitVehicle] = []
 var pots: Dictionary = {}         # taxi shop index -> money
 var results: Array = []
 var auto_test := false
+var police_at := Vector3.INF        # where arrested players stand, on a real floor
+var hospital_at := Vector3.INF
 
 var _next_car := 0
 var _next_npc := 0
@@ -40,6 +42,14 @@ var _police_t := 0.0
 var _order := 0
 var _boot := 0.0
 var _teams := 0
+var _venue_inv: Array[Transform3D] = []
+var _junc: Dictionary = {}        # junction without lights -> [car id, time, edge]
+# Obstacles for traffic: circles on the ground. id: car id, transit tid - 100, people -1000.
+var _ob_p := PackedVector3Array()
+var _ob_r := PackedFloat32Array()
+var _ob_id := PackedInt32Array()
+var _smp := PackedVector3Array()
+var hit_id := 0                   # what path_clear() found
 
 
 # ---------------------------------------------------------------- set-up
@@ -49,12 +59,15 @@ func build(seed_value: int) -> void:
 	me = Net.my_id()
 	name = "Game"
 	layout = CityLayout.new(seed_value)
-	city = CityBuilder.new()
+	var stub := "--stub-city" in OS.get_cmdline_user_args()
+	city = load("res://tests/stub_city.gd" if stub else "res://scripts/world/city_builder.gd").new()
 	add_child(city)
 	city.build(layout)
+	for v in 3:
+		_venue_inv.append(CityLayout.place_xf(v).affine_inverse())
 	sky = NightSky.new()
 	add_child(sky)
-	sky.setup(layout, city.lamps)
+	sky.setup(layout, city.lamps, city.lamp_colors)
 	var ids := Net.roster.keys()
 	ids.sort()
 	for k in ids.size():
@@ -72,15 +85,15 @@ func build(seed_value: int) -> void:
 		var e := _make_car(k, style, Color.from_hsv(rng.randf(), rng.randf_range(0.1, 0.85), rng.randf_range(0.15, 0.8)), layout.parking[k])
 		e.mode = "parked"
 	_next_car = 1000
-	for k in 4:
+	for k in 5:
 		var t := TransitVehicle.new()
 		add_child(t)
-		t.setup(self, k, "bus" if k < 2 else "train")
+		t.setup(self, k, "bus" if k < 3 else "train")
 		transit.append(t)
-	transit[0].start_bus(0.55)
-	transit[1].start_bus(0.05)
-	transit[2].start_train(-1.0, 0, 1.0)
-	transit[3].start_train(1.0, 3, -1.0)
+	for k in 3:
+		transit[k].start_bus(0.05 + k / 3.0)
+	transit[3].start_train(-1.0, 0, 1.0)
+	transit[4].start_train(1.0, 3, -1.0)
 	if hosting:
 		_deal()
 	Net.roster_changed.connect(_on_roster)
@@ -112,7 +125,7 @@ func _deal() -> void:
 		var s: Dictionary = st[ids[k]]
 		s.items = [["phone", 0]]
 		if ids.size() == 1 and randf() < 0.3:
-			add_pickup(["house_key", keys[k]], CityLayout.venue_centre(layout.venue) + Vector3(randf_range(-6, 6), 0.1, randf_range(1, 5)))
+			add_pickup(["house_key", keys[k]], CityLayout.place_xf(layout.venue) * Vector3(randf_range(-6, 6), 0.1, randf_range(1, 5)))
 			s["lost_key"] = true
 		else:
 			s.items.append(["house_key", keys[k]])
@@ -160,25 +173,32 @@ func _begin() -> void:
 			push_car(cars[id])
 	_populate_venue()
 	if "checkpoint" in layout.modifiers:
-		for j: int in [2, 9]:
+		for b in CityLayout.edges:
+			if not b.bridge or not b.name in ["Regret Bridge", "South Crossing"]:
+				continue
+			var west := CityLayout.nodes[b.a].x < CityLayout.nodes[b.b].x
+			var t0 := (b.trim_a if west else b.trim_b) + 5.0
 			for s: float in [-1.0, 1.0]:
-				var e := spawn_car("police", Color.WHITE, Transform3D(Basis(Vector3.UP, 0.4 * s), Vector3(CityLayout.RIVER_X0 - 14.0, 0.1, CityLayout.ZS[j] + s * 7.4)))
+				# Half on the pavement. Cars and buses can still pass.
+				var xf := Roads.car_xf(b, west, t0, s * (b.half + 0.35))
+				xf.origin.y += 0.12
+				var e := spawn_car("police", Color.WHITE, xf)
 				e.idle = -1.0
-			for k in 2:
-				var c := spawn_npc("police", Vector3(CityLayout.RIVER_X0 - 9, 0.1, CityLayout.ZS[j] + (6.5 if k else -6.5)))
+				var c := spawn_npc("police", Roads.along(b, west, t0 + 5.0, s * (b.half + 1.2)) + Vector3(0, 0.2, 0))
 				c.state = "guard"
 
 
 func _populate_venue() -> void:
-	var c := CityLayout.venue_centre(layout.venue)
+	var c := CityLayout.place_xf(layout.venue)
 	var s := CityLayout.venue_size(layout.venue)
 	for k in int([16, 9, 12][layout.venue]):
-		var p := c + Vector3(randf_range(-0.2, 0.2) * s.x, 0.12, randf_range(-0.33, 0.03) * s.z)
+		var p := c * Vector3(randf_range(-0.2, 0.2) * s.x, 0.12, randf_range(-0.33, 0.03) * s.z)
 		spawn_npc("dancer", p)
 	if layout.venue < 2:
 		for q: float in [-1.0, 1.0]:
-			var b := spawn_npc("bouncer", c + Vector3(q * 2.7, 0.12, s.z * 0.5 + 0.9))
-			b.yaw = PI
+			var b := spawn_npc("bouncer", c * Vector3(q * 2.7, 0.15, s.z * 0.5 + 0.9))
+			b.face = CityLayout.places[layout.venue].yaw + PI
+			b.yaw = b.face
 
 
 func _make_car(id: int, style: String, color: Color, xf: Transform3D) -> CarEntry:
@@ -192,8 +212,10 @@ func _make_car(id: int, style: String, color: Color, xf: Transform3D) -> CarEntr
 	e.node.global_transform = xf
 	e.node.set_meta("car", id)
 	e.to_pos = xf.origin
+	e.pitch = xf.basis.get_euler().x
 	e.yaw = xf.basis.get_euler().y
 	e.to_yaw = e.yaw
+	e.to_pitch = e.pitch
 	e.node.crashed.connect(func(impact: float, other: Node) -> void: _on_crash(e, impact, other))
 	cars[id] = e
 	return e
@@ -231,6 +253,9 @@ func _physics_process(delta: float) -> void:
 			_begin()
 	if not running:
 		return
+	if not police_at.is_finite():
+		police_at = _with_floor(CityLayout.police_spawn())
+		hospital_at = _with_floor(CityLayout.hospital_spawn())
 	time_left = maxf(0.0, time_left - delta)
 	Mats.update_signals(clock_time())
 	for s: Dictionary in st.values():
@@ -263,12 +288,13 @@ func _process(_d: float) -> void:
 func _client_tick(delta: float) -> void:
 	for e: CarEntry in cars.values():
 		if e.mode == "traffic":
-			e.to_pos += Vector3(-sin(e.to_yaw), 0, -cos(e.to_yaw)) * e.v * delta
+			e.to_pos += Vector3(-sin(e.to_yaw), tan(e.to_pitch), -cos(e.to_yaw)) * e.v * delta
 			var n := e.node
 			var p := n.global_position
 			p = e.to_pos if p.distance_squared_to(e.to_pos) > 300.0 else p.lerp(e.to_pos, minf(1.0, delta * 8.0))
 			e.yaw = lerp_angle(e.yaw, e.to_yaw, minf(1.0, delta * 8.0))
-			_place_traffic(e, p, delta)
+			e.pitch = lerpf(e.pitch, e.to_pitch, minf(1.0, delta * 8.0))
+			_place_traffic(e, p)
 	for id: int in npcs.keys():
 		if clock - npcs[id].seen_at > 1.2:
 			npcs[id].queue_free()
@@ -277,6 +303,8 @@ func _client_tick(delta: float) -> void:
 
 func _host_tick(delta: float) -> void:
 	_think += 1
+	if _think % 4 == 0:
+		_scan_obstacles()
 	for id: int in npcs.keys():
 		var n: Npc = npcs[id]
 		if (id + _think) % 6 == 0:
@@ -289,6 +317,12 @@ func _host_tick(delta: float) -> void:
 			"police": _drive_police(e, delta)
 			"loose":
 				e.idle = e.idle + delta if e.node.linear_velocity.length() < 0.4 else 0.0
+				if e.node.global_position.y < CityLayout.WATER_Y - 1.0:
+					e.node.health = 0.0
+				e.moved = true
+				_brake(e.node)
+				if Roads.lost(e.node.global_position):
+					e.node.put(Roads.back_on_road(e.node.global_position))
 				if e.idle > 1.5 or e.node.global_position.y < -8.0:
 					e.mode = "parked"
 					e.node.simulated = false
@@ -329,7 +363,7 @@ func _tick_player(pid: int, delta: float) -> void:
 				s.state = "ok"; s.hp = 60.0; s.wanted = 0
 				s.drunk = maxf(0.0, s.drunk - 20.0)
 				push(pid)
-				ev("teleport", [pid, CityLayout.hospital_spawn()])
+				ev("teleport", [pid, hospital_at])
 				ev_to(pid, "toast", ["You wake up in hospital. Half your cash is gone.", 1])
 		"jail":
 			s.timer -= delta
@@ -457,22 +491,13 @@ func _send_snapshots() -> void:
 		b.encode_u16(9, int(fposmod(e.yaw, TAU) / TAU * 65535.0))
 		b[11] = clampi(int(e.v * 8.0), 0, 255)
 		b[12] = 1 if e.brake else 0
+		b.encode_s8(13, clampi(roundi(e.pitch * 250.0), -127, 127))
 		recs.append([e.node.global_position, b])
 	var head := PackedByteArray()
-	head.resize(4 + transit.size() * 20)
+	head.resize(4 + transit.size() * TransitVehicle.NET_BYTES)
 	head.encode_float(0, time_left)
 	for k in transit.size():
-		var t := transit[k]
-		var o := 4 + k * 20
-		head.encode_float(o, t.position.x)
-		head.encode_half(o + 4, t.position.y)
-		head.encode_float(o + 6, t.position.z)
-		head.encode_u16(o + 10, int(fposmod(t.yaw, TAU) / TAU * 65535.0))
-		head.encode_half(o + 12, t.velocity.x)
-		head.encode_half(o + 14, t.velocity.z)
-		head[o + 16] = 1 if t.doors else 0
-		head[o + 17] = t.next_mark
-		head[o + 18] = clampi(int(t.wait), 0, 255)
+		transit[k].net_write(head, 4 + k * TransitVehicle.NET_BYTES)
 	for pid: int in players:
 		if pid == 1:
 			continue
@@ -493,16 +518,8 @@ func _snap(b: PackedByteArray) -> void:
 		return
 	time_left = b.decode_float(0)
 	for k in transit.size():
-		var t := transit[k]
-		var o := 4 + k * 20
-		t.to_pos = Vector3(b.decode_float(o), b.decode_half(o + 4), b.decode_float(o + 6))
-		t.to_yaw = b.decode_u16(o + 10) / 65535.0 * TAU
-		t.velocity = Vector3(b.decode_half(o + 12), 0, b.decode_half(o + 14))
-		t.next_mark = b[o + 17]
-		t.stop_name = CityLayout.STATIONS[t.next_mark][0] if t.kind == "train" else t.marks[t.next_mark][1]
-		t.wait = b[o + 18]
-		t.set_doors(b[o + 16] == 1)
-	var i := 4 + transit.size() * 20
+		transit[k].net_read(b, 4 + k * TransitVehicle.NET_BYTES)
+	var i := 4 + transit.size() * TransitVehicle.NET_BYTES
 	while i < b.size():
 		if b[i] == 1 and i + 16 <= b.size():
 			var id := b.decode_u16(i + 1)
@@ -528,6 +545,7 @@ func _snap(b: PackedByteArray) -> void:
 				e.to_yaw = b.decode_u16(i + 9) / 65535.0 * TAU
 				e.v = b[i + 11] / 8.0
 				e.brake = b[i + 12] == 1
+				e.to_pitch = b.decode_s8(i + 13) / 250.0
 			i += 14
 		else:
 			break
@@ -631,11 +649,11 @@ func vehicle_speed(pid: int) -> float:
 
 func safe_zone(p: Vector3) -> bool:
 	for v in 3:
-		var c := CityLayout.venue_centre(v)
+		var l := _venue_inv[v] * p
 		var s := CityLayout.venue_size(v)
-		if absf(p.x - c.x) < s.x * 0.5 and absf(p.z - c.z) < s.z * 0.5:
+		if absf(l.x) < s.x * 0.5 and absf(l.z) < s.z * 0.5 and absf(l.y) < s.y:
 			return true
-	return p.y > 6.0
+	return Roads.on_platform(p)
 
 
 func same_team(a: int, b: int) -> bool:
@@ -706,36 +724,79 @@ func remove_npc(id: int) -> void:
 		npcs.erase(id)
 
 
-func clear_ahead(o: Vector3, fwd: Vector3, half: float, reach: float, skip: Object) -> float:
-	var best := 99.0
-	var side := Vector3(-fwd.z, 0, fwd.x)
+func _scan_obstacles() -> void:
+	_ob_p.clear(); _ob_r.clear(); _ob_id.clear()
 	for e: CarEntry in cars.values():
-		if e.node == skip:
+		if e.mode == "parked" and not e.moved:
 			continue
-		var d := e.node.global_position - o
-		var f := d.dot(fwd)
-		if f > 0.0 and f < reach + 2.3 and absf(d.dot(side)) < half + 0.8 and absf(d.y) < 3.0:
-			best = minf(best, f - 2.3)
+		var x := e.node.global_transform
+		for z: float in [-1.35, 1.35]:
+			_ob_p.append(x.origin + x.basis.z * z)
+			_ob_r.append(1.05)
+			_ob_id.append(e.id)
 	for t in transit:
-		if t == skip or t.kind == "train":
-			continue
-		var d := t.global_position - o
-		var f := d.dot(fwd)
-		if f > 0.0 and f < reach + 5.8 and absf(d.dot(side)) < half + 1.2:
-			best = minf(best, f - 5.8)
+		if t.kind == "bus":
+			for z: float in [-4.2, -1.4, 1.4, 4.2]:
+				_ob_p.append(t.global_position + t.global_basis.z * z)
+				_ob_r.append(1.4)
+				_ob_id.append(t.tid - 100)
 	for n: Npc in npcs.values():
-		var d := n.global_position - o
-		var f := d.dot(fwd)
-		if f > 0.0 and f < reach and absf(d.dot(side)) < half and n.state != "down":
-			best = minf(best, f - 0.5)
+		if n.state != "down" and n.state != "dance":
+			_ob_p.append(n.global_position)
+			_ob_r.append(0.45)
+			_ob_id.append(-1000)
 	for pid: int in players:
-		if in_vehicle(pid):
+		if not in_vehicle(pid) and st[pid].state != "home":
+			_ob_p.append(players[pid].world_pos())
+			_ob_r.append(0.5)
+			_ob_id.append(-1000)
+
+
+## Free metres along a path in front of a vehicle at s. front = half length, half = half width. next = the path after this one, or null = loop.
+func path_clear(path: Roads.Path, s: float, k: int, front: float, reach: float, half: float, owner_id: int, next: Roads.Path) -> float:
+	const STEP := 1.8
+	_smp.clear()
+	var n := ceili(reach / STEP)
+	for i in n:
+		var q := s + front + 0.6 + i * STEP
+		if q > path.length:
+			q -= path.length
+			if next:
+				if q > next.length:
+					break
+				_smp.append(next.at(q, next.find(q, 0)))
+				continue
+		k = path.find(q, k)
+		_smp.append(path.at(q, k))
+	n = _smp.size()
+	hit_id = 0
+	if n == 0:
+		return 99.0
+	var mid := _smp[n / 2]
+	var far := reach * 0.6 + 3.0
+	far *= far
+	var best := n
+	for j in _ob_p.size():
+		var p := _ob_p[j]
+		if p.distance_squared_to(mid) > far or _ob_id[j] == owner_id:
 			continue
-		var d: Vector3 = players[pid].world_pos() - o
-		var f := d.dot(fwd)
-		if f > 0.0 and f < reach and absf(d.dot(side)) < half and absf(d.y) < 2.5:
-			best = minf(best, f - 0.5)
-	return best
+		var r := half + _ob_r[j]
+		r *= r
+		for i in best:
+			var d := _smp[i] - p
+			if d.x * d.x + d.z * d.z < r and absf(d.y) < 3.0:
+				best = i
+				hit_id = _ob_id[j]
+				break
+	return 99.0 if best == n else best * STEP
+
+
+## No car, bus or person within r.
+func _free_road(p: Vector3, r: float) -> bool:
+	for q in _ob_p:
+		if q.distance_squared_to(p) < r * r:
+			return false
+	return true
 
 
 # ---------------------------------------------------------------- damage, crime, police
@@ -832,10 +893,10 @@ func _bust(pid: int) -> void:
 		s.items.remove_at(b)
 	s.drunk = maxf(0.0, s.drunk - 25.0)
 	push(pid)
-	ev("teleport", [pid, CityLayout.police_spawn() + Vector3((pid % 5) - 2, 0, 0)])
+	ev("teleport", [pid, police_at + CityLayout.place_xf(3).basis.x * ((pid % 5) - 2) * 0.6 + Vector3(0, 0.1, 0)])
 	ev("feed", ["%s was arrested" % Net.roster.get(pid, "?")])
 	ev_to(pid, "toast", ["BUSTED. Fine: £%.2f. A friend can bail you out for £5." % fine, 1])
-	ev_to(pid, "sfx", ["busted", CityLayout.police_spawn()])
+	ev_to(pid, "sfx", ["busted", police_at])
 
 
 func release(pid: int) -> void:
@@ -894,25 +955,40 @@ func _dispatch(pid: int, wanted: int, p: Vector3) -> void:
 		return
 	if randf() > 0.12:
 		return
-	var n := CityLayout.nearest_node(p)
 	for _k in 12:
-		var m := Vector2i(clampi(n.x + randi_range(-2, 2), 0, CityLayout.XS.size() - 1), clampi(n.y + randi_range(-2, 2), 0, CityLayout.ZS.size() - 1))
-		var q := CityLayout.node_pos(m)
-		if q.distance_to(p) > 95.0 and q.distance_to(p) < 260.0 and clear_ahead(q - Vector3(5, 0, 0), Vector3.RIGHT, 4.0, 10.0, null) > 50.0:
-			var e := spawn_car("police", Color.WHITE, Transform3D(Basis.IDENTITY, q + Vector3(0, 0.3, 0)), "police")
-			_pursue(e, pid)
+		var a := randf() * TAU
+		var n := CityLayout.nearest_node(p + Vector3(cos(a), 0, sin(a)) * randf_range(110.0, 220.0))
+		var e2 := CityLayout.edges[CityLayout.adj[n][randi() % CityLayout.adj[n].size()]]
+		var fwd := randf() < 0.5
+		var xf := Roads.car_xf(e2, fwd, randf_range(minf(14.0, e2.length * 0.4), maxf(e2.length - 14.0, e2.length * 0.6)), e2.lane)
+		var d := xf.origin.distance_to(p)
+		if d > 95.0 and d < 260.0 and _nearest_player(xf.origin) > 70.0 and _free_road(xf.origin, 9.0):
+			xf.origin.y += 0.15
+			_pursue(spawn_car("police", Color.WHITE, xf, "police"), pid)
 			return
 
 
 func _pursue(e: CarEntry, pid: int) -> void:
 	e.mode = "police"
 	e.target = pid
-	e.path.clear()
+	e.moved = true
+	e.pilot.set_path(Roads.Path.new())
+	e.cool = 0.0
+	e.fails = 0
+	e.sees = false
 	e.cops_out = false
 	e.idle = 0.0
 	e.last = e.node.net_state()
 	push_car(e)
 	e.node.siren = true
+
+
+## Nobody drives: stop the car, also on a hill.
+func _brake(c: Car) -> void:
+	var v := c.forward_speed()
+	c.in_throttle = -0.35 * signf(v) if absf(v) > 1.2 else 0.0
+	c.in_steer = 0.0
+	c.in_handbrake = true
 
 
 func _drive_police(e: CarEntry, delta: float) -> void:
@@ -921,8 +997,7 @@ func _drive_police(e: CarEntry, delta: float) -> void:
 	var chase: bool = not s.is_empty() and s.wanted > 0 and s.state == "ok"
 	if not chase:
 		c.siren = false
-		c.in_throttle = 0.0
-		c.in_handbrake = true
+		_brake(c)
 		e.idle += delta
 		if e.idle > 12.0 and _nearest_player(c.global_position) > 60.0:
 			remove_car(e)
@@ -932,34 +1007,31 @@ func _drive_police(e: CarEntry, delta: float) -> void:
 	var p := c.global_position
 	var gap := p.distance_to(tp)
 	var on_foot := not in_vehicle(e.target)
-	var goal := tp
-	if gap > 55.0:
-		e.cool -= delta
-		if e.path.is_empty() or e.cool <= 0.0:
-			e.cool = 4.0
-			e.path = CityLayout.route(CityLayout.nearest_node(p), CityLayout.nearest_node(tp))
-		while not e.path.is_empty() and p.distance_to(CityLayout.node_pos(e.path[0])) < 16.0:
-			e.path.pop_front()
-		if not e.path.is_empty():
-			goal = CityLayout.node_pos(e.path[0])
-	elif s.car >= 0 and cars.has(s.car):
-		goal = tp + cars[s.car].velocity() * 0.35
-	var to := c.global_transform.affine_inverse() * goal
-	var ang := atan2(-to.x, -to.z)
-	var v := c.linear_velocity.length()
+	if (e.id + _think) % 15 == 0:
+		e.sees = gap < 60.0 and _in_sight(p, tp)
+	e.cool -= delta
+	var direct := gap < 14.0 or (e.sees and gap < 45.0)
+	if not direct and (e.cool <= 0.0 or e.pilot.done()):
+		e.cool = randf_range(3.0, 4.5)
+		e.pilot.set_path(Roads.route(p, tp))
 	if e.reverse > 0.0:
 		e.reverse -= delta
 		c.in_throttle = -1.0
-		c.in_steer = -signf(ang)
+		c.in_steer = -signf(c.in_steer)
+		c.in_handbrake = false
 		return
+	var v := c.linear_velocity.length()
 	c.in_handbrake = false
-	c.in_steer = clampf(ang * 1.8, -1.0, 1.0)
-	var vmax := 27.0 - minf(20.0, absf(ang) * 18.0)
-	if gap > 55.0 and to.length() < 40.0:
-		vmax = minf(vmax, 11.0 + to.length() * 0.3)
-	if on_foot and gap < 22.0:
-		vmax = maxf(0.0, (gap - 7.0) * 0.8)
-	c.in_throttle = clampf((vmax - v) * 0.5, -1.0, 1.0) if vmax > 1.0 or v > 1.0 else 0.0
+	var top := 27.0
+	if on_foot and gap < 24.0:
+		top = maxf(0.0, (gap - 7.0) * 0.8)
+	if direct:
+		var goal := tp
+		if s.car >= 0 and cars.has(s.car):
+			goal += cars[s.car].velocity() * 0.35
+		Roads.Pilot.steer(c, goal, top)
+	else:
+		e.pilot.drive(c, top)
 	if on_foot and gap < 14.0 and v < 3.0 and not e.cops_out:
 		e.cops_out = true
 		for q: float in [-1.7, 1.7]:
@@ -974,8 +1046,19 @@ func _drive_police(e: CarEntry, delta: float) -> void:
 	elif e.stuck > 1.6:
 		e.stuck = 0.0
 		e.reverse = 1.3
-	if p.y < -1.0:
+		e.cool = 0.0
+		c.in_steer = signf(c.in_steer) if absf(c.in_steer) > 0.1 else (1.0 if randf() < 0.5 else -1.0)
+		e.fails += 1
+		if e.fails > 5 and _nearest_player(p) > 45.0:
+			remove_car(e)
+			return
+	if p.y < CityLayout.WATER_Y - 1.0 or Roads.lost(p):
 		remove_car(e)
+
+
+func _in_sight(p: Vector3, q: Vector3) -> bool:
+	var r := PhysicsRayQueryParameters3D.create(p + Vector3(0, 1.3, 0), q + Vector3(0, 1.2, 0), 1)
+	return get_world_3d().direct_space_state.intersect_ray(r).is_empty()
 
 
 func _run_over(e: CarEntry) -> void:
@@ -1025,21 +1108,46 @@ func _eject(pid: int) -> void:
 		var t := transit[s.ride]
 		s.ride = -1
 		push(pid)
-		ev("teleport", [pid, t.exit_point(players[pid].local_pos)])
+		var at := t.exit_point(players[pid].local_pos)
+		for dz: float in [0.0, 1.4, -1.4, 2.8, -2.8, 4.2]:
+			if free_spot(t.exit_point(players[pid].local_pos, dz)):
+				at = t.exit_point(players[pid].local_pos, dz)
+				break
+		ev("teleport", [pid, at])
 
 
 func _exit_spot(e: CarEntry, seat: int) -> Vector3:
 	var x := e.node.global_transform
-	var first := 1.0 if seat in [0, 2] else -1.0
-	var space := get_world_3d().direct_space_state
-	for q: float in [first, -first]:
-		var a := x.origin + Vector3(0, 0.9, 0)
-		var b := x * Vector3(q * 1.75, 0, 0.2)
-		b.y = x.origin.y + 0.9
-		var r := PhysicsRayQueryParameters3D.create(a, b + (b - a).normalized() * 0.4, 1 | 8, [e.node.get_rid()])
-		if space.intersect_ray(r).is_empty():
-			return b - Vector3(0, 0.7, 0)
+	var q := 1.0 if seat in [0, 2] else -1.0
+	var from := x.origin + Vector3(0, 0.9, 0)
+	for l: Vector3 in [Vector3(q * 1.75, 0, 0.2), Vector3(-q * 1.75, 0, 0.2), Vector3(0, 0, 3.2), Vector3(0, 0, -3.2)]:
+		var p := x * l
+		var ray := PhysicsRayQueryParameters3D.create(from, p + Vector3(0, 0.9, 0), 1 | 8, [e.node.get_rid()])
+		var space := get_world_3d().direct_space_state
+		if not space.intersect_ray(ray).is_empty():
+			continue
+		# The ground can be higher or lower than the car.
+		ray = PhysicsRayQueryParameters3D.create(p + Vector3(0, 1.2, 0), p - Vector3(0, 3.0, 0), 1)
+		var hit := space.intersect_ray(ray)
+		p.y = (hit.position.y if not hit.is_empty() else Roads.surface(p)) + 0.12
+		if free_spot(p):
+			return p
 	return x.origin + Vector3(0, 1.9, 0)
+
+
+## True if a person can stand at p (feet).
+func free_spot(p: Vector3) -> bool:
+	if _body == null:
+		_body = PhysicsShapeQueryParameters3D.new()
+		var c := CapsuleShape3D.new()
+		c.radius = 0.28; c.height = 1.5
+		_body.shape = c
+		_body.collision_mask = 1 | 8
+	_body.transform = Transform3D(Basis.IDENTITY, p + Vector3(0, 1.05, 0))
+	return get_world_3d().direct_space_state.intersect_shape(_body, 1).is_empty()
+
+
+var _body: PhysicsShapeQueryParameters3D
 
 
 # ---------------------------------------------------------------- traffic and people
@@ -1065,7 +1173,7 @@ func _manage_population() -> void:
 		var d := _nearest_player(e.node.global_position)
 		if e.mode == "traffic":
 			traffic += 1
-			if d > 270.0:
+			if d > 275.0:
 				remove_car(e)
 		elif e.id >= 1000 and e.mode == "parked" and e.idle >= 0.0 and d > 200.0 and e.seats == [0, 0, 0, 0]:
 			remove_car(e)
@@ -1085,132 +1193,162 @@ func _manage_population() -> void:
 
 
 func _spawn_traffic(c: Vector3) -> void:
-	for _k in 6:
+	for _k in 8:
 		var n := CityLayout.nearest_node(c + Vector3(randf_range(-240, 240), 0, randf_range(-240, 240)))
-		var p := CityLayout.node_pos(n)
-		if _nearest_player(p) < 110.0 or p.distance_to(c) > 255.0:
+		var id := CityLayout.adj[n][randi() % CityLayout.adj[n].size()]
+		var road := CityLayout.edges[id]
+		if not road.drivable() or (road.cls == "lane" and randf() < 0.7):
 			continue
-		var ns := CityLayout.neighbours(n)
-		var m: Vector2i = ns[randi() % ns.size()]
+		var fwd := randf() < 0.5
+		var path := Roads.lane(id, fwd)
+		var s := randf_range(3.0, maxf(4.0, path.length - 18.0))
+		var k := path.find(s, 0)
+		var q := path.at(s, k)
+		if _nearest_player(q) < 110.0 or q.distance_to(c) > 255.0 or not _free_road(q, 12.0):
+			continue
 		var r := randf()
 		var pol := 0.11 if "crackdown" in layout.modifiers else 0.06
 		var style: String = "police" if r < pol else ("taxi" if r < 0.2 else ["hatch", "sedan", "hatch", "van", "sedan", "sport"][randi() % 6])
 		var col := Color(0.02, 0.02, 0.025) if style == "taxi" else Color.from_hsv(randf(), randf_range(0.0, 0.8), randf_range(0.1, 0.8))
-		var d := (CityLayout.node_pos(m) - p).normalized()
-		var q := p + d * 14.0 + CityLayout.left_of(d) * CityLayout.LANE
-		if clear_ahead(q - d * 6.0, d, 1.5, 14.0, null) < 50.0:
-			continue
-		var e := spawn_car(style, col, Transform3D(Basis(Vector3.UP, atan2(-d.x, -d.z)), q), "traffic")
-		e.a = n; e.b = m
+		var e := spawn_car(style, col, Transform3D(Basis.looking_at((path.pts[k + 1] - path.pts[k]).normalized()), q), "traffic")
+		e.edge = id; e.fwd = fwd
 		_plan(e)
-		e.s = 7.0
-		e.v = 8.0
+		e.s = s
+		e.k = k
+		e.v = minf(8.0, path.vlim[k])
 		return
 
 
+## Puts the car at the start of its edge and selects the next one.
 func _plan(e: CarEntry) -> void:
-	var a := CityLayout.node_pos(e.a)
-	var b := CityLayout.node_pos(e.b)
-	var opts := CityLayout.neighbours(e.b)
-	opts.erase(e.a)
-	e.c = opts[randi() % opts.size()]
-	var c := CityLayout.node_pos(e.c)
-	var d := (b - a).normalized()
-	var d2 := (c - b).normalized()
-	var l1 := CityLayout.left_of(d) * CityLayout.LANE
-	var l2 := CityLayout.left_of(d2) * CityLayout.LANE
-	var p0 := a + d * 7.0 + l1
-	var p1 := b - d * 8.5 + l1
-	var p2 := b + d2 * 7.0 + l2
-	var ctrl := b + l1 + l2 if absf(d.dot(d2)) < 0.5 else (p1 + p2) * 0.5
-	e.pts = PackedVector3Array([p0, p1])
-	for k in range(1, 9):
-		var t := k / 8.0
-		e.pts.append(p1.lerp(ctrl, t).lerp(ctrl.lerp(p2, t), t))
-	e.stop_at = p0.distance_to(p1)
-	e.total = 0.0
-	for k in e.pts.size() - 1:
-		e.total += e.pts[k].distance_to(e.pts[k + 1])
+	var road := CityLayout.edges[e.edge]
+	e.node_id = road.b if e.fwd else road.a
+	e.next = Roads.next_edge(e.edge, e.fwd)
+	e.nfwd = CityLayout.edges[e.next].a == e.node_id
+	e.lane = Roads.lane(e.edge, e.fwd)
+	e.turn = Roads.turn(e.edge, e.fwd, e.next, e.nfwd)
+	e.on_turn = false
 	e.s = 0.0
+	e.k = 0
 
 
 func _drive_traffic(e: CarEntry, delta: float) -> void:
-	var fwd := -e.node.global_basis.z
-	var p := e.node.global_position
-	if (e.id + _think) % 8 == 0:
-		e.clear = clear_ahead(p + fwd * 2.2, fwd, 1.25, 5.0 + e.v * 1.4, e.node)
-		if e.clear < 3.0 and e.v < 0.5:
-			e.block += delta * 8.0
-			if e.block > 3.0 and randf() < 0.05:
-				ev("sfx", ["horn", p])
-		else:
-			e.block = 0.0
-		if e.block > 7.0:
-			var walkers := 99.0
-			for pid: int in players:
-				walkers = minf(walkers, players[pid].world_pos().distance_to(p + fwd * 3.0))
-			if walkers > 4.0:
-				e.clear = 6.0
-	var vmax := 13.0 if e.s < e.stop_at - 14.0 else 7.0
-	vmax = minf(vmax, maxf(0.0, (e.clear - 2.2) * 1.3))
-	var left := e.stop_at - e.s
-	if left > 0.0 and left < 30.0 and CityBuilder.has_lights(e.b):
-		var axis := 0 if e.a.y == e.b.y else 1
-		var sg := Mats.signal_state(axis, (e.b.x + e.b.y) % 2, clock_time())
-		if sg == 2 or (sg == 1 and left > 6.0):
-			vmax = minf(vmax, sqrt(2.0 * 4.0 * maxf(0.0, left - 0.6)))
+	var path := e.turn if e.on_turn else e.lane
+	if (e.id + _think) % 6 == 0:
+		_look_ahead(e, path, delta * 6.0)
+	var left := path.length - e.s
+	var vmax := minf(path.vlim[e.k], maxf(0.0, (e.clear - 1.3) * 1.3))
+	if not e.on_turn:
+		vmax = minf(vmax, sqrt(e.turn.vlim[0] * e.turn.vlim[0] + 5.0 * left))
+		if left < 34.0 and left > 2.0 and _must_stop(e, left):
+			e.hold = clock + 1.5
+			vmax = minf(vmax, sqrt(6.0 * maxf(0.0, left - 2.9)))
 	e.brake = vmax < e.v - 0.5 or e.v < 0.2
-	e.v = move_toward(e.v, vmax, delta * (3.5 if vmax > e.v else 11.0))
+	e.v = move_toward(e.v, vmax, delta * (3.0 if vmax > e.v else 9.0))
 	e.s += e.v * delta
-	if e.s >= e.total:
-		var over_s := e.s - e.total
-		e.a = e.b; e.b = e.c
-		_plan(e)
-		e.s = over_s
-	var s := e.s
-	for k in e.pts.size() - 1:
-		var l := e.pts[k].distance_to(e.pts[k + 1])
-		if s <= l or k == e.pts.size() - 2:
-			var d := e.pts[k + 1] - e.pts[k]
-			e.yaw = lerp_angle(e.yaw, atan2(-d.x, -d.z), minf(1.0, delta * 9.0))
-			_place_traffic(e, e.pts[k].lerp(e.pts[k + 1], s / maxf(l, 0.001)), delta)
-			break
-		s -= l
+	if e.s >= path.length:
+		var rest := e.s - path.length
+		if e.on_turn:
+			if _junc.has(e.node_id) and _junc[e.node_id][0] == e.id:
+				_junc.erase(e.node_id)
+			e.edge = e.next
+			e.fwd = e.nfwd
+			_plan(e)
+			path = e.lane
+		else:
+			e.on_turn = true
+			path = e.turn
+			e.k = 0
+		e.s = rest
+	e.k = path.find(e.s, e.k)
+	var d := path.pts[e.k + 1] - path.pts[e.k]
+	var f := minf(1.0, delta * (4.0 + e.v))
+	e.yaw = lerp_angle(e.yaw, atan2(-d.x, -d.z), f)
+	e.pitch = lerpf(e.pitch, atan2(d.y, Vector2(d.x, d.z).length()), f)
+	_place_traffic(e, path.at(e.s, e.k))
 
 
-func _place_traffic(e: CarEntry, p: Vector3, delta: float) -> void:
-	var q := Basis(Vector3.UP, e.yaw)
-	e.node.global_transform = Transform3D(q, p)
+## Signals, or give way at a junction without them: one car (or one queue) at a time.
+func _must_stop(e: CarEntry, left: float) -> bool:
+	if CityLayout.has_lights(e.node_id):
+		var sg := Mats.signal_state(CityLayout.light_axis(e.node_id, e.edge), CityLayout.lights[e.node_id].parity, clock_time())
+		return sg == 2 or (sg == 1 and left > 7.0)
+	if CityLayout.adj[e.node_id].size() < 3 or left > 11.0:
+		return false
+	var h: Array = _junc.get(e.node_id, [])
+	if h.is_empty() or h[0] == e.id or h[2] == e.edge or clock - h[1] > 6.0 or not cars.has(h[0]) or cars[h[0]].mode != "traffic":
+		if h.is_empty() or h[0] != e.id:
+			_junc[e.node_id] = [e.id, clock, e.edge]
+		return false
+	return true
+
+
+func _look_ahead(e: CarEntry, path: Roads.Path, dt: float) -> void:
+	e.clear = path_clear(path, e.s, e.k, 2.25, 4.0 + e.v * 1.6, 0.95, e.id, Roads.lane(e.next, e.nfwd) if e.on_turn else e.turn)
+	if e.clear > 3.0 or e.v > 0.5:
+		e.block = 0.0
+		return
+	# Behind a car that waits for a signal, or a bus at its stop: wait too.
+	if cars.has(hit_id) and cars[hit_id].hold > clock:
+		e.hold = cars[hit_id].hold
+		return
+	if hit_id >= -100 and hit_id < 0 and transit[hit_id + 100].doors:
+		return
+	e.block += dt
+	var p := e.node.global_position
+	if e.block > 3.0 and randf() < 0.05:
+		ev("sfx", ["horn", p])
+	if e.block > (3.0 if e.on_turn else 7.0):
+		# Do not stay stuck for ever. Never push people.
+		var ahead := p - e.node.global_basis.z * 3.0
+		for pid: int in players:
+			if players[pid].world_pos().distance_to(ahead) < 4.0:
+				return
+		e.clear = 6.0
+
+
+func _place_traffic(e: CarEntry, p: Vector3) -> void:
+	e.node.global_transform = Transform3D(Basis.from_euler(Vector3(e.pitch, e.yaw, 0)), p)
 	e.node.kinematic_visuals(e.v, e.brake)
 
 
 func _spawn_person(c: Vector3) -> void:
-	for _k in 5:
-		var n := CityLayout.nearest_node(c + Vector3(randf_range(-110, 110), 0, randf_range(-110, 110)))
-		var o := CityLayout.node_pos(n)
-		var ns := CityLayout.neighbours(n)
-		var d := (CityLayout.node_pos(ns[randi() % ns.size()]) - o)
-		var along := d.normalized() * randf_range(8.0, d.length() - 8.0)
-		var p := o + along + CityLayout.left_of(d.normalized()) * (7.0 if randf() < 0.5 else -7.0) + Vector3(0, 0.12, 0)
-		if p.x > 262.0 and p.x < 398.0:
+	for _k in 6:
+		var n := CityLayout.nearest_node(c + Vector3(randf_range(-120, 120), 0, randf_range(-120, 120)))
+		var id := CityLayout.adj[n][randi() % CityLayout.adj[n].size()]
+		var road := CityLayout.edges[id]
+		if road.pave <= 0.0 or (road.bridge and randf() < 0.6):
 			continue
-		if absf(p.z - CityLayout.ZS[CityLayout.RAIL_ROW]) < 10.0:
-			continue
+		var t := randf_range(road.trim_a, road.length - road.trim_b)
+		var side := 1.0 if randf() < 0.5 else -1.0
+		var p := Roads.pave_point(road, true, t, side) + Vector3(0, CityLayout.KERB + 0.08, 0)
 		var near := _nearest_player(p)
 		if near < 38.0 or near > 130.0:
 			continue
-		var suburb := p.x > 380.0
-		var rough := CityLayout.district_name(p) in ["Gasworks Estate", "The Docks"]
-		var r := randf()
+		var zone := CityLayout.district(p)
+		var junk := 0.12
+		var mug := 0.08
+		match zone:
+			"estate", "docks":
+				junk = 0.36; mug = 0.1
+			"suburb", "eastbank", "hill":
+				junk = 0.08; mug = 0.2
+			"seafront":
+				junk = 0.06; mug = 0.05
+			"oldtown", "park", "wood":
+				junk = 0.16; mug = 0.12
 		var f := 1.6 if "football" in layout.modifiers else 1.0
+		var r := randf()
 		var kind := "civilian"
-		if r < (0.34 if rough else 0.12) * f:
+		if r < junk * f:
 			kind = "junkie"
-		elif r < (0.44 if rough else (0.3 if suburb else 0.2)) * f:
+		elif r < (junk + mug) * f:
 			kind = "mugger"
 		elif r > (0.88 if "crackdown" in layout.modifiers else 0.94):
 			kind = "police"
-		spawn_npc(kind, p)
+		var who := spawn_npc(kind, p)
+		who.tourist = kind == "civilian" and zone == "seafront"
+		who.start_walk(id, randf() < 0.5, side, t)
 		return
 
 
@@ -1255,7 +1393,7 @@ func _handle(pid: int, action: String, d: Array) -> void:
 					var t := transit[s.ride]
 					if t.speed > 3.0:
 						_eject(pid)
-						damage(pid, minf(60.0, t.speed * 3.0), 0, t.velocity * 0.5, "thrown from a %s" % t.kind)
+						damage(pid, minf(60.0, t.speed * 3.0), 0, t.velocity * 0.3, "thrown from a %s" % t.kind)
 					else:
 						_eject(pid)
 			"shop": _shop(pid, int(d[0]))
@@ -1380,7 +1518,7 @@ func _board(pid: int, tid: int) -> void:
 
 
 func _shop(pid: int, k: int) -> void:
-	if k < 0 or k >= layout.shops.size() or not _near(pid, layout.shops[k].pos, 6.0):
+	if k < 0 or k >= CityLayout.shops.size() or not _near(pid, CityLayout.shops[k].pos, 6.0):
 		return
 	var s: Dictionary = st[pid]
 	var buy := func(price: float, it: String) -> void:
@@ -1388,11 +1526,11 @@ func _shop(pid: int, k: int) -> void:
 			ev_to(pid, "toast", ["You need £%.2f." % price, 1])
 		elif give_item(pid, [it, 0]):
 			s.cash -= price
-			ev("sfx", ["coin", layout.shops[k].pos])
+			ev("sfx", ["coin", CityLayout.shops[k].pos])
 			push(pid)
 		else:
 			ev_to(pid, "toast", ["Your pockets are full.", 1])
-	match String(layout.shops[k].type):
+	match String(CityLayout.shops[k].type):
 		"kebab": buy.call(3.5, "kebab")
 		"offy": buy.call(1.5, "water")
 		"ticket": buy.call(4.0, "ticket")
@@ -1402,7 +1540,7 @@ func _shop(pid: int, k: int) -> void:
 			else:
 				s.atm = true
 				s.cash += 10.0
-				ev("sfx", ["coin", layout.shops[k].pos])
+				ev("sfx", ["coin", CityLayout.shops[k].pos])
 				push(pid)
 		"taxi":
 			if s.wanted > 0:
@@ -1415,11 +1553,11 @@ func _shop(pid: int, k: int) -> void:
 			s.cash -= pay
 			var pot: float = pots.get(k, 0.0) + pay
 			push(pid)
-			ev("sfx", ["coin", layout.shops[k].pos])
+			ev("sfx", ["coin", CityLayout.shops[k].pos])
 			if pot >= taxi_fare():
 				pot = 0.0
 				for o: int in st:
-					if st[o].state == "ok" and not in_vehicle(o) and _near(o, layout.shops[k].pos, 9.0):
+					if st[o].state == "ok" and not in_vehicle(o) and _near(o, CityLayout.shops[k].pos, 9.0):
 						_arrive(o, "shared a taxi")
 			ev("pot", [k, pot])
 
@@ -1507,7 +1645,7 @@ var _offers := {}
 
 
 func _home(pid: int, h: int, smash: bool) -> void:
-	if h < 0 or h >= layout.homes.size() or not _near(pid, layout.homes[h].pos, 5.0):
+	if h < 0 or h >= layout.homes.size() or not _near(pid, layout.homes[h].door, 4.5):
 		return
 	var s: Dictionary = st[pid]
 	var own: bool = s.home == h
@@ -1523,11 +1661,11 @@ func _home(pid: int, h: int, smash: bool) -> void:
 			mate_in = mate_in or (same_team(pid, o) and st[o].state == "home" and st[o].get("in_house", -1) == h)
 		if not mate_in:
 			ev_to(pid, "toast", ["No key for this door. Hold [E] to break your window.", 1])
-			ev_to(pid, "sfx", ["door_locked", layout.homes[h].pos])
+			ev_to(pid, "sfx", ["door_locked", layout.homes[h].door])
 			return
 	if smash:
-		ev("sfx", ["glass", layout.homes[h].pos])
-		crime(pid, 1, layout.homes[h].pos, "Burglary")
+		ev("sfx", ["glass", layout.homes[h].door])
+		crime(pid, 1, layout.homes[h].door, "Burglary")
 	s.in_house = h
 	_arrive(pid, "climbed in the window" if smash else ("own bed, own key" if own else "slept on a friend's sofa"))
 
@@ -1619,14 +1757,51 @@ func _crash(pid: int, id: int, impact: float, other: int) -> void:
 		n.bark("driver" if e.style != "police" else "police")
 
 
+## p on the floor below it, or the closest pavement if there is none.
+func _with_floor(p: Vector3) -> Vector3:
+	var ray := PhysicsRayQueryParameters3D.create(p + Vector3(0, 1.5, 0), p - Vector3(0, 2.5, 0), 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	return Roads.back_on_pavement(p) if hit.is_empty() else hit.position + Vector3(0, 0.15, 0)
+
+
 func _river(pid: int) -> void:
 	var s: Dictionary = st[pid]
+	if s.state == "down":
+		ev("teleport", [pid, dry_land(players[pid].world_pos())])
 	if s.state != "ok":
 		return
-	if s.car >= 0:
-		_eject(pid)
 	var p: Vector3 = players[pid].world_pos()
-	var x := CityLayout.RIVER_X0 - 3.0 if p.x < 330.0 else CityLayout.RIVER_X1 + 3.0
+	if s.car >= 0:
+		# The car is lost. Everybody swims.
+		var e: CarEntry = cars[s.car]
+		var crew := e.seats.filter(func(o: int) -> bool: return o != 0 and o != pid)
+		_eject(pid)
+		for o: int in crew:
+			_eject(o)
+			_swim(o, p)
+		e.mode = "loose"
+		e.node.health = 0.0
+		e.last = e.node.net_state()
+		push_car(e)
+	_swim(pid, p)
+
+
+## A place on the bank with a floor and room to stand. CityLayout.shore() can be some metres short at a quay wall.
+func dry_land(p: Vector3) -> Vector3:
+	var q := CityLayout.shore(p)
+	var d := Vector3(q.x - p.x, 0, q.z - p.z).normalized()
+	var space := get_world_3d().direct_space_state
+	for k in 10:
+		var c := q + d * (k * 1.5)
+		var ray := PhysicsRayQueryParameters3D.create(c + Vector3(0, 2.0, 0), c - Vector3(0, 3.0, 0), 1)
+		var hit := space.intersect_ray(ray)
+		if not hit.is_empty() and hit.position.y > 0.6 and free_spot(hit.position + Vector3(0, 0.1, 0)):
+			return hit.position + Vector3(0, 0.15, 0)
+	return Roads.back_on_pavement(p)
+
+
+func _swim(pid: int, p: Vector3) -> void:
+	var s: Dictionary = st[pid]
 	s.drunk = maxf(0.0, s.drunk - 30.0)
 	var lost := ""
 	if not s.items.is_empty():
@@ -1636,8 +1811,8 @@ func _river(pid: int) -> void:
 			s.items.remove_at(k)
 			lost = " You lost: %s." % Items.title(it)
 	push(pid)
-	ev("teleport", [pid, Vector3(x, 0.3, p.z + 0.1)])
-	ev_to(pid, "toast", ["You fell in the river. Very sobering.%s" % lost, 1])
+	ev("teleport", [pid, dry_land(p)])
+	ev_to(pid, "toast", ["You fell in the water. Very sobering.%s" % lost, 1])
 	damage(pid, 20.0, 0, Vector3.ZERO, "swept out to sea")
 
 

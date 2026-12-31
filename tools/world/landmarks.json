@@ -1,0 +1,337 @@
+[
+ {
+  "name": "Pier",
+  "x": -225.1,
+  "z": 717,
+  "yaw": 0,
+  "w": 18,
+  "d": 204,
+  "flat": false
+ },
+ {
+  "name": "Pier head",
+  "x": -225.1,
+  "z": 849.4,
+  "yaw": 0,
+  "w": 60,
+  "d": 60,
+  "flat": false
+ },
+ {
+  "name": "Kiosk 1",
+  "x": -430,
+  "z": 662.85,
+  "yaw": 3.2659,
+  "w": 5,
+  "d": 3.6,
+  "flat": true
+ },
+ {
+  "name": "Kiosk 2",
+  "x": -372,
+  "z": 651.1,
+  "yaw": 3.5004,
+  "w": 5,
+  "d": 3.6,
+  "flat": true
+ },
+ {
+  "name": "Kiosk 3",
+  "x": -300,
+  "z": 630.35,
+  "yaw": 3.3866,
+  "w": 5,
+  "d": 3.6,
+  "flat": true
+ },
+ {
+  "name": "Kiosk 4",
+  "x": -276,
+  "z": 625.85,
+  "yaw": 3.2659,
+  "w": 5,
+  "d": 3.6,
+  "flat": true
+ },
+ {
+  "name": "Kiosk 5",
+  "x": -150,
+  "z": 633.35,
+  "yaw": 3.0172,
+  "w": 5,
+  "d": 3.6,
+  "flat": true
+ },
+ {
+  "name": "Kiosk 6",
+  "x": -96,
+  "z": 639.6,
+  "yaw": 3.1416,
+  "w": 5,
+  "d": 3.6,
+  "flat": true
+ },
+ {
+  "name": "Kiosk 7",
+  "x": -20,
+  "z": 639.1,
+  "yaw": 3.2659,
+  "w": 5,
+  "d": 3.6,
+  "flat": true
+ },
+ {
+  "name": "Kiosk 8",
+  "x": 40,
+  "z": 632.6,
+  "yaw": 3.2659,
+  "w": 5,
+  "d": 3.6,
+  "flat": true
+ },
+ {
+  "name": "Lighthouse",
+  "x": 452,
+  "z": 688,
+  "yaw": 0,
+  "w": 24,
+  "d": 24,
+  "flat": true
+ },
+ {
+  "name": "Viewpoint",
+  "x": 664.5,
+  "z": -318.4,
+  "yaw": -1.0492,
+  "w": 26,
+  "d": 18,
+  "flat": true,
+  "cut": true
+ },
+ {
+  "name": "Radio mast",
+  "x": 710,
+  "z": -496,
+  "yaw": 0,
+  "w": 18,
+  "d": 18,
+  "flat": true
+ },
+ {
+  "name": "Hill sign",
+  "x": 556,
+  "z": -298,
+  "yaw": -0.847,
+  "w": 112,
+  "d": 6,
+  "flat": false
+ },
+ {
+  "name": "Viewpoint outlook",
+  "x": 623.92,
+  "z": -295.09,
+  "yaw": -1.0492,
+  "w": 64,
+  "d": 84,
+  "flat": false
+ },
+ {
+  "name": "Hill sign outlook",
+  "x": 533.52,
+  "z": -278.13,
+  "yaw": -0.847,
+  "w": 124,
+  "d": 50,
+  "flat": false
+ },
+ {
+  "name": "Castle",
+  "x": -502,
+  "z": -284,
+  "yaw": 2.2,
+  "w": 48,
+  "d": 44,
+  "flat": true
+ },
+ {
+  "name": "Clock tower",
+  "x": -150,
+  "z": -42,
+  "yaw": 0,
+  "w": 14,
+  "d": 14,
+  "flat": true
+ },
+ {
+  "name": "Dock quay",
+  "x": -899,
+  "z": -478,
+  "yaw": -1.9222,
+  "w": 140,
+  "d": 40,
+  "flat": false
+ },
+ {
+  "name": "Dock ship",
+  "x": -927.17,
+  "z": -488.33,
+  "yaw": -1.9222,
+  "w": 112,
+  "d": 20,
+  "flat": false
+ },
+ {
+  "name": "Power station",
+  "x": -694,
+  "z": -628,
+  "yaw": 0.52,
+  "w": 56,
+  "d": 34,
+  "flat": true
+ },
+ {
+  "name": "Gasholder",
+  "x": -874,
+  "z": 404,
+  "yaw": 1.4,
+  "w": 38,
+  "d": 38,
+  "flat": true
+ },
+ {
+  "name": "Marina office",
+  "x": 314,
+  "z": 630,
+  "yaw": -1.5708,
+  "w": 12,
+  "d": 8,
+  "flat": true
+ },
+ {
+  "name": "Marina",
+  "x": 280,
+  "z": 630,
+  "yaw": -1.5708,
+  "w": 100,
+  "d": 46,
+  "flat": false
+ },
+ {
+  "name": "Police station",
+  "x": -219.58,
+  "z": -78.66,
+  "yaw": -1.486,
+  "w": 46,
+  "d": 38,
+  "flat": false
+ },
+ {
+  "name": "Hospital",
+  "x": 73.52,
+  "z": 452.28,
+  "yaw": 0.086,
+  "w": 60,
+  "d": 44,
+  "flat": false
+ },
+ {
+  "name": "Church",
+  "x": -350.51,
+  "z": -164.5,
+  "yaw": 1.713,
+  "w": 21,
+  "d": 40,
+  "flat": false
+ },
+ {
+  "name": "Beer garden",
+  "x": -449.41,
+  "z": -302.35,
+  "yaw": 2.051,
+  "w": 12,
+  "d": 17,
+  "flat": true,
+  "cut": true
+ },
+ {
+  "name": "Dave's garden",
+  "x": -653.92,
+  "z": 341.43,
+  "yaw": 2.43,
+  "w": 32,
+  "d": 30,
+  "flat": false
+ },
+ {
+  "name": "Regret Bridge",
+  "x": 114.0,
+  "z": -436.0,
+  "yaw": 0.0588,
+  "w": 136.2,
+  "d": 19.4,
+  "flat": false
+ },
+ {
+  "name": "Old Bridge",
+  "x": 125.0,
+  "z": -63.0,
+  "yaw": 0.1627,
+  "w": 135.8,
+  "d": 19.4,
+  "flat": false
+ },
+ {
+  "name": "South Crossing",
+  "x": 177.0,
+  "z": 306.0,
+  "yaw": 0.0867,
+  "w": 138.5,
+  "d": 19.4,
+  "flat": false
+ },
+ {
+  "name": "Station West End",
+  "x": -601.06,
+  "z": 76.32,
+  "yaw": -0.1943,
+  "w": 64,
+  "d": 17.6,
+  "flat": false
+ },
+ {
+  "name": "Station Central",
+  "x": -244.23,
+  "z": 104.19,
+  "yaw": 0.044,
+  "w": 64,
+  "d": 17.6,
+  "flat": false
+ },
+ {
+  "name": "Station Riverside",
+  "x": 10.15,
+  "z": 88.08,
+  "yaw": 0.1122,
+  "w": 64,
+  "d": 17.6,
+  "flat": false
+ },
+ {
+  "name": "Station Eastbank",
+  "x": 454.77,
+  "z": 90.72,
+  "yaw": -0.3006,
+  "w": 64,
+  "d": 17.6,
+  "flat": false
+ },
+ {
+  "name": "Station Suburbia Park",
+  "x": 769.49,
+  "z": 129.41,
+  "yaw": 0.0841,
+  "w": 64,
+  "d": 17.6,
+  "flat": false
+ }
+]
